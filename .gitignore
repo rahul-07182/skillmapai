@@ -1,0 +1,23 @@
+# Dependencies and generated output
+node_modules/
+dist/
+coverage/
+build/
+.cache/
+*.log
+
+# Environment files (only the verified backend example is allowed)
+/.env
+/.env.*
+**/.env
+**/.env.*
+!/backend/.env.example
+
+# Private credentials and key material
+*service-account*.json
+serviceAccount*.json
+firebase-adminsdk*.json
+*.pem
+*.key
+*.p12
+*.pfx
