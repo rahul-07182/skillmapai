@@ -1,4 +1,6 @@
-export const NOTIFICATIONS_API_URL = 'http://localhost:5000/api/notifications'
+const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000'
+
+export const NOTIFICATIONS_API_URL = `${API_BASE_URL}/api/notifications`
 export const NOTIFICATION_REFRESH_EVENT = 'skillmap:notifications-refresh'
 
 const NOTIFICATION_DESTINATIONS = new Set([

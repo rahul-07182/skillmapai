@@ -7,7 +7,12 @@ import {
   getNotificationUnreadCount,
   markAllNotificationsRead,
   markNotificationRead,
+  NOTIFICATIONS_API_URL,
 } from '../src/notificationCenter.js'
+
+test('uses the local backend URL when no frontend API base is configured', () => {
+  assert.equal(NOTIFICATIONS_API_URL, 'http://localhost:5000/api/notifications')
+})
 
 test('shows correct loading, signed-out, error, empty, and populated panel states', () => {
   assert.equal(getNotificationPanelState('loading', 'loading', []), 'session-loading')

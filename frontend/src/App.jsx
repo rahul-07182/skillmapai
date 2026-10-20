@@ -30,15 +30,16 @@ import {
 } from './notificationCenter'
 import './App.css'
 
-const STUDENTS_API_URL = 'http://localhost:5000/api/students'
-const PROFILE_API_URL = 'http://localhost:5000/api/profile'
-const AUTH_API_URL = 'http://localhost:5000/api/auth'
-const SKILL_ANALYSIS_API_URL = 'http://localhost:5000/api/skill-analysis'
+const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000'
+const STUDENTS_API_URL = `${API_BASE_URL}/api/students`
+const PROFILE_API_URL = `${API_BASE_URL}/api/profile`
+const AUTH_API_URL = `${API_BASE_URL}/api/auth`
+const SKILL_ANALYSIS_API_URL = `${API_BASE_URL}/api/skill-analysis`
 const ANALYSIS_HISTORY_API_URL = `${SKILL_ANALYSIS_API_URL}/history`
-const ROADMAPS_API_URL = 'http://localhost:5000/api/roadmaps'
-const VIDEO_PROGRESS_API_URL = 'http://localhost:5000/api/video-progress'
-const ASSESSMENTS_API_URL = 'http://localhost:5000/api/assessments'
-const CAREER_RECOMMENDATIONS_API_URL = 'http://localhost:5000/api/career-recommendations'
+const ROADMAPS_API_URL = `${API_BASE_URL}/api/roadmaps`
+const VIDEO_PROGRESS_API_URL = `${API_BASE_URL}/api/video-progress`
+const ASSESSMENTS_API_URL = `${API_BASE_URL}/api/assessments`
+const CAREER_RECOMMENDATIONS_API_URL = `${API_BASE_URL}/api/career-recommendations`
 const OWNER_KEY_STORAGE_KEY = 'skillmap-browser-owner-key'
 const MAX_GRADUATION_YEAR = new Date().getFullYear() + 15
 
@@ -493,7 +494,7 @@ function getApiErrorMessage(body, status) {
 
 function getNetworkErrorMessage(error) {
   if (error instanceof TypeError || error.message === 'Failed to fetch') {
-    return 'Could not reach the SkillMap backend. Check that it is running at http://localhost:5000 and that this page is open from localhost:5173 or localhost:5174.'
+    return 'Could not reach the SkillMap backend. Check that it is running and that this application is configured with the correct API URL.'
   }
 
   return error.message || 'The request failed. Please try again.'

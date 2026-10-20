@@ -78,6 +78,56 @@ test('allows local Vite origins and supports credentialed profile and owner-key 
   assert.match(logoutPreflight.headers.get('access-control-allow-methods'), /DELETE/)
 })
 
+test('uses configured frontend origins instead of localhost defaults', () => {
+  const configuredOrigins = corsMiddleware.getAllowedFrontendOrigins(
+    ' https://skillmap.example.com ,, https://admin.skillmap.example.com:443/ , ',
+  )
+  assert.equal(
+    corsMiddleware.isTrustedFrontendOrigin('https://skillmap.example.com', configuredOrigins),
+    true,
+  )
+  assert.equal(
+    corsMiddleware.isTrustedFrontendOrigin('https://admin.skillmap.example.com', configuredOrigins),
+    true,
+  )
+  assert.equal(
+    corsMiddleware.isTrustedFrontendOrigin('https://sub.skillmap.example.com', configuredOrigins),
+    false,
+  )
+  assert.equal(
+    corsMiddleware.isTrustedFrontendOrigin('http://localhost:5173', configuredOrigins),
+    false,
+  )
+  assert.deepEqual(configuredOrigins, [
+    'https://skillmap.example.com',
+    'https://admin.skillmap.example.com',
+  ])
+})
+
+test('uses localhost defaults when configured origins are unset or blank', () => {
+  assert.deepEqual(corsMiddleware.getAllowedFrontendOrigins(null), allowedOrigins)
+  assert.deepEqual(corsMiddleware.getAllowedFrontendOrigins(''), allowedOrigins)
+  assert.deepEqual(corsMiddleware.getAllowedFrontendOrigins(' ,  , '), allowedOrigins)
+})
+
+test('rejects invalid configured frontend origins with a clear error', () => {
+  const invalidEntries = [
+    'null',
+    'https://not an origin.example',
+    'https://skillmap.example.com/path',
+    'ftp://skillmap.example.com',
+    'https://user@example.com',
+    'https://private-user:private-secret@skillmap.example.com',
+  ]
+
+  for (const entry of invalidEntries) {
+    assert.throws(
+      () => corsMiddleware.getAllowedFrontendOrigins(entry),
+      /Invalid FRONTEND_ORIGINS entry at position 1/,
+    )
+  }
+})
+
 test('does not grant CORS access to non-local origins', async (t) => {
   const app = express()
   app.use(corsMiddleware)
