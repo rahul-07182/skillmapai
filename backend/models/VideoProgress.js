@@ -21,8 +21,57 @@ const videoProgressSchema = new mongoose.Schema(
     durationSeconds: {
       type: Number,
       required: true,
-      min: 1,
+      min: 0,
       max: 172800,
+    },
+    durationCandidateSeconds: {
+      type: Number,
+      min: 0,
+      max: 172800,
+      default: 0,
+    },
+    durationSampleCount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    durationValidationStartedAt: {
+      type: Date,
+    },
+    durationValidated: {
+      type: Boolean,
+      default: false,
+    },
+    watchedSecondBuckets: {
+      type: [Number],
+      default: [],
+      validate: {
+        validator: (buckets) => buckets.every((second) => (
+          Number.isInteger(second) && second >= 0 && second < 172800
+        )),
+        message: 'Watched playback buckets must be whole seconds within the video duration.',
+      },
+    },
+    lastSamplePositionSeconds: {
+      type: Number,
+      min: 0,
+      max: 172800,
+    },
+    lastSampleAt: {
+      type: Date,
+    },
+    lastSamplePlaybackState: {
+      type: String,
+      enum: ['playing', 'paused'],
+    },
+    lastSampleSequence: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    playbackSessionVersion: {
+      type: Number,
+      min: 0,
     },
     lastWatchedAt: {
       type: Date,

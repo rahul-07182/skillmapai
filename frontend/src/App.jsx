@@ -1,13 +1,30 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import CareerRecommendations from './CareerRecommendations'
+import CareerChat from './CareerChat'
+import { CAREER_CHAT_API_PATH } from './careerChatData.js'
 import { getAssessmentSubmissionResultError } from './assessmentSubmission'
+import {
+  calculateDashboardSkillCounts,
+  isValidDashboardCareerInsights,
+  isValidDashboardAssessmentHistory,
+} from './dashboardData'
 import { calculateRoadmapProgress } from './roadmapProgress'
+import {
+  getSkillAssessmentQuestionError,
+  getUnansweredSkillQuestionCount,
+  hasAnsweredEverySkillQuestion,
+  skillAssessmentDialogReducer,
+} from './skillAssessmentDialog'
 import { getYoutubeRecommendations, getYoutubeSearchUrl } from './youtubeRecommendations'
-import { getVideoProgressDisplay, mapVideoProgressById } from './videoProgressDisplay'
+import {
+  isValidVideoProgressRecord,
+  mapVideoProgressById,
+} from './videoProgressDisplay'
 import YouTubeProgressPlayer from './YouTubeProgressPlayer'
 import {
   getProfileDraft,
   getProfilePayload,
+  getTargetRoleProfilePayload,
   MAX_PROFILE_GRADUATION_YEAR,
   validateProfileDraft,
 } from './profile'
@@ -40,6 +57,7 @@ const ROADMAPS_API_URL = `${API_BASE_URL}/api/roadmaps`
 const VIDEO_PROGRESS_API_URL = `${API_BASE_URL}/api/video-progress`
 const ASSESSMENTS_API_URL = `${API_BASE_URL}/api/assessments`
 const CAREER_RECOMMENDATIONS_API_URL = `${API_BASE_URL}/api/career-recommendations`
+const CAREER_CHAT_API_URL = `${API_BASE_URL}${CAREER_CHAT_API_PATH}`
 const OWNER_KEY_STORAGE_KEY = 'skillmap-browser-owner-key'
 const MAX_GRADUATION_YEAR = new Date().getFullYear() + 15
 
@@ -48,6 +66,7 @@ const navigation = [
   { label: 'Students', icon: 'users' },
   { label: 'Skill Analysis', icon: 'sparkles' },
   { label: 'Career Recommendations', icon: 'target' },
+  { label: 'AI Career Assistant', icon: 'chat' },
   { label: 'Assessments', icon: 'check' },
   { label: 'Learning Roadmap', icon: 'roadmap' },
   { label: 'Profile', icon: 'user' },
@@ -62,6 +81,7 @@ function Icon({ name, size = 20 }) {
     roadmap: <><path d="M4 19c3-8 5-8 8-3s5 3 8-5" /><circle cx="4" cy="19" r="2" /><circle cx="12" cy="16" r="2" /><circle cx="20" cy="11" r="2" /></>,
     user: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
     target: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></>,
+    chat: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.5-.8L4 20l1.8-4A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11h.01M12 11h.01M16 11h.01" /></>,
     trending: <><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>,
     clipboard: <><rect x="5" y="5" width="14" height="16" rx="2" /><path d="M9 5.5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M9 12h6m-6 4h6" /></>,
     progress: <><path d="M4 19a8 8 0 1 1 16 0" /><path d="m12 13 4-4m-4 4-2 2" /><circle cx="12" cy="13" r="1" /></>,
@@ -705,7 +725,7 @@ function StudentsPage() {
   )
 }
 
-function AnalysisPage() {
+function AnalysisPage({ sessionStatus, profile, onProfileChange }) {
   const [roles, setRoles] = useState([])
   const [students, setStudents] = useState([])
   const [studentId, setStudentId] = useState('')
@@ -738,7 +758,12 @@ function AnalysisPage() {
         }
 
         setRoles(body.data)
-        setRole(body.data[0]?.name || '')
+        setRole(
+          body.data.some((supportedRole) => supportedRole.name === profile?.targetRole)
+            ? profile.targetRole
+            : body.data[0]?.name || '',
+        )
+        setSelectedSkills(profile?.skills || [])
       } catch (fetchError) {
         if (fetchError.name !== 'AbortError') {
           setError(getNetworkErrorMessage(fetchError))
@@ -752,7 +777,7 @@ function AnalysisPage() {
 
     fetchRoles()
     return () => controller.abort()
-  }, [])
+  }, [profile?._id, profile?.skills, profile?.targetRole])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -790,6 +815,7 @@ function AnalysisPage() {
 
       try {
         const response = await fetch(ANALYSIS_HISTORY_API_URL, {
+          credentials: 'include',
           headers: getOwnerHeaders(),
           signal: controller.signal,
         })
@@ -859,6 +885,26 @@ function AnalysisPage() {
     setAnalysis(null)
 
     try {
+      if (sessionStatus === 'signedIn' && profile?.targetRole !== role) {
+        if (!profile?._id) {
+          throw new Error('Could not confirm your signed-in profile before saving the target role.')
+        }
+        const profileResponse = await fetch(PROFILE_API_URL, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(getTargetRoleProfilePayload(profile, role)),
+        })
+        const profileBody = await profileResponse.json().catch(() => null)
+        if (!profileResponse.ok) {
+          throw new Error(profileBody?.message || `Could not save your target role (HTTP ${profileResponse.status}).`)
+        }
+        if (profileBody?.data?._id !== profile._id || profileBody.data.targetRole !== role) {
+          throw new Error('The server did not confirm your saved target role.')
+        }
+        onProfileChange(profileBody.data)
+      }
+
       const response = await fetch(SKILL_ANALYSIS_API_URL, {
         method: 'POST',
         credentials: 'include',
@@ -866,7 +912,9 @@ function AnalysisPage() {
         body: JSON.stringify({
           role,
           skills: selectedSkills,
-          ...(studentId ? { studentId } : {}),
+          ...(sessionStatus === 'signedIn'
+            ? { studentId: profile?._id }
+            : studentId ? { studentId } : {}),
         }),
       })
       const body = await response.json().catch(() => null)
@@ -918,18 +966,24 @@ function AnalysisPage() {
                 {roles.map((supportedRole) => <option key={supportedRole.name} value={supportedRole.name}>{supportedRole.name}</option>)}
               </select>
             </label>
-            <label className="form-field analysis-role-field">
-              Student (optional)
-              <select value={studentId} onChange={(event) => setStudentId(event.target.value)}>
-                <option value="">Anonymous analysis</option>
-                {students.map((student) => (
-                  <option key={student._id} value={student._id}>
-                    {student.name} · {student.email}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {studentLoadError && <p className="analysis-inline-note" role="status">{studentLoadError} You can still run an anonymous analysis.</p>}
+            {sessionStatus === 'signedIn' ? (
+              <p className="analysis-inline-note">Running the analysis saves this target role to your signed-in profile.</p>
+            ) : (
+              <>
+                <label className="form-field analysis-role-field">
+                  Student (optional)
+                  <select value={studentId} onChange={(event) => setStudentId(event.target.value)}>
+                    <option value="">Anonymous analysis</option>
+                    {students.map((student) => (
+                      <option key={student._id} value={student._id}>
+                        {student.name} · {student.email}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {studentLoadError && <p className="analysis-inline-note" role="status">{studentLoadError} You can still run an anonymous analysis.</p>}
+              </>
+            )}
             <div className="analysis-skills-heading">
               <div><span className="section-overline">02 / YOUR CURRENT SKILLS</span><h3>Select or add skills you have</h3></div>
               <span className="selected-count">{selectedSkills.length} selected</span>
@@ -986,8 +1040,8 @@ function AnalysisPage() {
             )}
             {error && <p className="analysis-error" role="alert">{error}</p>}
             <div className="analysis-submit-row">
-              <p>Analysis uses only the skills you report here.</p>
-              <button className="primary-button analysis-submit" type="submit" disabled={submitting || !role}>
+              <p>The initial score uses your reported skills. Saved career insights also consider passing assessments and roadmap evidence.</p>
+              <button className="primary-button analysis-submit" type="submit" disabled={submitting || !role || sessionStatus === 'loading'}>
                 {submitting ? 'Analyzing…' : 'Analyze my skills'} <Icon name="arrow" size={16} />
               </button>
             </div>
@@ -1093,16 +1147,6 @@ function AnalysisPage() {
   )
 }
 
-function formatPlaybackTime(seconds) {
-  const totalSeconds = Math.max(0, Math.floor(seconds))
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const remainder = totalSeconds % 60
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
-    : `${minutes}:${String(remainder).padStart(2, '0')}`
-}
-
 function RoadmapTaskCard({
   task,
   index,
@@ -1110,10 +1154,10 @@ function RoadmapTaskCard({
   watchingVideoId,
   videoProgress,
   videoProgressLoading,
-  videoProgressError,
   sessionStatus,
   onStatusChange,
   onToggleVideo,
+  onProgressSessionStart,
   onProgressSave,
   onProgressError,
 }) {
@@ -1138,34 +1182,21 @@ function RoadmapTaskCard({
           >
             <option value="not_started">Not started</option>
             <option value="in_progress">In progress</option>
-            <option value="completed">Completed</option>
+            <option value="completed">Completed — requires assessment or practical evidence</option>
           </select>
         </label>
       </div>
       <section className="roadmap-video-recommendations" aria-label={`YouTube recommendations for ${task.skillName}`}>
         <div className="roadmap-video-heading">
           <h4>Recommended videos</h4>
-          <span>Beginner-friendly lessons for this skill gap</span>
+          <span>Beginner-friendly lessons</span>
         </div>
         {videos.length > 0 ? (
           <div className="roadmap-video-list">
             {videos.map((video) => {
               const savedVideoProgress = videoProgress?.[video.id]
-              const progressState = sessionStatus === 'loading'
-                ? 'sessionLoading'
-                : sessionStatus === 'error'
-                  ? 'sessionError'
-                  : sessionStatus === 'signedOut'
-                    ? 'signedOut'
-                    : videoProgressLoading
-                      ? 'loading'
-                      : videoProgressError
-                        ? 'error'
-                        : 'ready'
-              const progressDisplay = getVideoProgressDisplay(savedVideoProgress, progressState)
               const savedPosition = savedVideoProgress?.positionSeconds ?? 0
-              const videoFinished = savedVideoProgress &&
-                savedPosition >= savedVideoProgress.durationSeconds - 5
+              const videoFinished = savedVideoProgress?.isWatched === true
 
               return (
                 <article className="roadmap-video-card" key={video.id}>
@@ -1189,28 +1220,6 @@ function RoadmapTaskCard({
                       {video.title}
                     </a>
                     <span>{video.channel} · {video.level} · {video.duration}</span>
-                    <span className={`roadmap-video-saved-position ${progressState === 'error' || progressState === 'sessionError' ? 'roadmap-video-progress-error' : ''}`}>
-                      {progressDisplay.label}
-                    </span>
-                    {progressDisplay.percentage !== null && (
-                      <>
-                        {progressDisplay.playbackPosition !== '' && (
-                          <span className="roadmap-video-position">
-                            Saved: {formatPlaybackTime(progressDisplay.playbackPosition)} of {formatPlaybackTime(progressDisplay.duration)}
-                          </span>
-                        )}
-                        <div
-                          className="roadmap-video-progress-track"
-                          role="progressbar"
-                          aria-label={`${video.title} viewing progress`}
-                          aria-valuemin="0"
-                          aria-valuemax="100"
-                          aria-valuenow={progressDisplay.percentage}
-                        >
-                          <span style={{ width: `${progressDisplay.percentage}%` }} />
-                        </div>
-                      </>
-                    )}
                     <button
                       className="roadmap-video-watch"
                       type="button"
@@ -1233,6 +1242,7 @@ function RoadmapTaskCard({
                       title={video.title}
                       initialSeconds={videoFinished ? 0 : savedPosition}
                       authenticated={sessionStatus === 'signedIn'}
+                      onProgressSessionStart={onProgressSessionStart}
                       onProgressSave={onProgressSave}
                       onProgressError={onProgressError}
                     />
@@ -1245,7 +1255,16 @@ function RoadmapTaskCard({
           <div className="roadmap-video-empty">
             <p>No verified video is available for this skill yet.</p>
             <a href={getYoutubeSearchUrl(task.skillName)} target="_blank" rel="noreferrer">
-              Search YouTube for beginner {task.skillName} tutorials
+              <svg
+                className="roadmap-video-search-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <rect x="2" y="5" width="20" height="14" rx="4" fill="currentColor" />
+                <path d="m10 9 5 3-5 3z" fill="#fff" />
+              </svg>
+              <span>Search YouTube for beginner {task.skillName} tutorials</span>
             </a>
           </div>
         )}
@@ -1257,7 +1276,7 @@ function RoadmapTaskCard({
   )
 }
 
-function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
+function LearningRoadmapPage({ onNavigate, sessionStatus, studentId, profileTargetRole }) {
   const [analyses, setAnalyses] = useState([])
   const [selectedAnalysisId, setSelectedAnalysisId] = useState('')
   const [roadmapData, setRoadmapData] = useState(null)
@@ -1273,6 +1292,8 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
   const [loadErrorSource, setLoadErrorSource] = useState('')
   const [actionError, setActionError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const [skillAssessmentDialog, dispatchSkillAssessment] = useReducer(skillAssessmentDialogReducer, null)
+  const assessmentRequestId = useRef(0)
   const [analysesRefreshKey, setAnalysesRefreshKey] = useState(0)
   const [roadmapRefreshKey, setRoadmapRefreshKey] = useState(0)
   const tasks = roadmapData?.tasks || []
@@ -1293,8 +1314,11 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
       setAnalysesLoading(true)
       setLoadError('')
       setLoadErrorSource('')
+      setRoadmapData(null)
+      setRoadmapLoading(false)
       try {
         const response = await fetch(`${ROADMAPS_API_URL}/analyses`, {
+          credentials: 'include',
           headers: getOwnerHeaders(),
           signal: controller.signal,
         })
@@ -1308,9 +1332,11 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
 
         setAnalyses(body.data)
         setSelectedAnalysisId((currentId) => (
-          body.data.some((analysis) => analysis._id === currentId)
+          body.data.some((analysis) => analysis._id === currentId) &&
+          (!profileTargetRole || body.data.find((analysis) => analysis._id === currentId)?.role === profileTargetRole)
             ? currentId
-            : body.data[0]?._id || ''
+            : body.data.find((analysis) => analysis.role === profileTargetRole)?._id ||
+              (profileTargetRole ? '' : body.data[0]?._id || '')
         ))
       } catch (error) {
         if (error.name !== 'AbortError') {
@@ -1324,7 +1350,7 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
 
     fetchAnalyses()
     return () => controller.abort()
-  }, [analysesRefreshKey])
+  }, [analysesRefreshKey, profileTargetRole, sessionStatus, studentId])
 
   useEffect(() => {
     if (!selectedAnalysisId) return undefined
@@ -1340,7 +1366,7 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
       try {
         const response = await fetch(
           `${ROADMAPS_API_URL}?analysisId=${encodeURIComponent(selectedAnalysisId)}`,
-          { headers: getOwnerHeaders(), signal: controller.signal },
+          { credentials: 'include', headers: getOwnerHeaders(), signal: controller.signal },
         )
         const body = await response.json().catch(() => null)
         if (!response.ok) {
@@ -1378,15 +1404,7 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
         }
         if (
           !Array.isArray(body?.data) ||
-          body.data.some((item) => (
-            typeof item?.videoId !== 'string' ||
-            !videoIdsQuery.split(',').includes(item.videoId) ||
-            !Number.isFinite(item.positionSeconds) ||
-            item.positionSeconds < 0 ||
-            !Number.isFinite(item.durationSeconds) ||
-            item.durationSeconds <= 0 ||
-            item.positionSeconds > item.durationSeconds
-          ))
+          body.data.some((item) => !isValidVideoProgressRecord(item, videoIdsQuery.split(',')))
         ) {
           throw new Error('The server returned unexpected saved video progress.')
         }
@@ -1423,7 +1441,18 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
       })
       const body = await response.json().catch(() => null)
       if (!response.ok) {
-        throw new Error(body?.message || `Could not generate the roadmap (HTTP ${response.status}).`)
+        const validationDetails = Array.isArray(body?.details)
+          ? body.details
+            .filter((detail) => typeof detail?.field === 'string')
+            .map((detail) => (
+              typeof detail.rule === 'string'
+                ? `${detail.field} (${detail.rule})`
+                : detail.field
+            ))
+            .join(', ')
+          : ''
+        const message = body?.message || `Could not generate the roadmap (HTTP ${response.status}).`
+        throw new Error(validationDetails ? `${message} Fields: ${validationDetails}.` : message)
       }
       if (!body?.data) throw new Error('The server did not return the generated roadmap.')
 
@@ -1437,7 +1466,160 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
     }
   }
 
-  async function updateTaskStatus(taskId, status) {
+  function closeSkillAssessment() {
+    assessmentRequestId.current += 1
+    dispatchSkillAssessment({ type: 'cancel' })
+  }
+
+  async function loadSkillAssessment(task, retry = false) {
+    const requestId = assessmentRequestId.current + 1
+    assessmentRequestId.current = requestId
+    dispatchSkillAssessment({ type: retry ? 'retry' : 'open', task })
+
+    try {
+      const response = await fetch(`${ASSESSMENTS_API_URL}/attempts`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getOwnerHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          role: roadmapData.role,
+          skill: task.skillName,
+          taskId: task._id,
+        }),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(body?.message || `Could not load the ${task.skillName} assessment (HTTP ${response.status}).`)
+      }
+      const attempt = body?.data
+      const validationError = getSkillAssessmentQuestionError(attempt?.questions, task.skillName)
+      if (validationError) {
+        throw new Error(validationError)
+      }
+      if (typeof attempt.id !== 'string' || attempt.skill !== task.skillName) {
+        throw new Error('The server returned an incomplete assessment attempt. The skill was not completed.')
+      }
+      if (assessmentRequestId.current === requestId) {
+        dispatchSkillAssessment({
+          type: 'questions-loaded',
+          taskId: task._id,
+          attemptId: attempt.id,
+          questions: attempt.questions,
+        })
+      }
+    } catch (error) {
+      if (assessmentRequestId.current === requestId) {
+        dispatchSkillAssessment({
+          type: 'load-failed',
+          taskId: task._id,
+          message: getNetworkErrorMessage(error),
+        })
+      }
+    }
+  }
+
+  async function saveSkillCompletion(task, attemptId) {
+    dispatchSkillAssessment({ type: 'completion-started' })
+    try {
+      const response = await fetch(`${ROADMAPS_API_URL}/tasks/${encodeURIComponent(task._id)}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: getOwnerHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ status: 'completed', assessmentAttemptId: attemptId }),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(body?.message || `Could not complete the ${task.skillName} skill (HTTP ${response.status}).`)
+      }
+      if (!body?.data) throw new Error('The server did not return the updated roadmap.')
+
+      setRoadmapData(body.data)
+      setSuccessMessage(`${task.skillName} completed with a passing assessment.`)
+      setActionError('')
+      dispatchSkillAssessment({ type: 'completed' })
+      dispatchNotificationRefresh()
+    } catch (error) {
+      dispatchSkillAssessment({
+        type: 'completion-failed',
+        message: getNetworkErrorMessage(error),
+      })
+    }
+  }
+
+  async function submitSkillAssessment(event) {
+    event.preventDefault()
+    const dialog = skillAssessmentDialog
+    if (!dialog) return
+    if (!hasAnsweredEverySkillQuestion(dialog)) {
+      dispatchSkillAssessment({ type: 'unanswered' })
+      return
+    }
+
+    dispatchSkillAssessment({ type: 'submit-started' })
+    try {
+      const response = await fetch(
+        `${ASSESSMENTS_API_URL}/attempts/${encodeURIComponent(dialog.attemptId)}/submit`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: getOwnerHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            answers: dialog.questions.map((question) => ({
+              questionId: question.id,
+              selectedOptionId: dialog.answers[question.id],
+            })),
+          }),
+        },
+      )
+      const body = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(body?.message || `Could not submit the ${dialog.task.skillName} assessment (HTTP ${response.status}).`)
+      }
+      const result = body?.data
+      if (
+        typeof result?.id !== 'string' ||
+        result.skill !== dialog.task.skillName ||
+        typeof result.passed !== 'boolean' ||
+        !Number.isInteger(result.correctAnswers) ||
+        result.totalQuestions !== 15 ||
+        !Number.isInteger(result.percentage) ||
+        !Array.isArray(result.feedback) ||
+        result.feedback.length !== 15 ||
+        !Array.isArray(result.recommendations)
+      ) {
+        throw new Error('The server returned an incomplete skill assessment result.')
+      }
+      if (!result.passed) {
+        dispatchSkillAssessment({
+          type: 'assessment-result',
+          result,
+          answers: dialog.answers,
+        })
+        return
+      }
+      dispatchSkillAssessment({
+        type: 'assessment-result',
+        result,
+        answers: dialog.answers,
+      })
+      await saveSkillCompletion(dialog.task, result.id)
+    } catch (error) {
+      dispatchSkillAssessment({
+        type: 'submit-failed',
+        message: getNetworkErrorMessage(error),
+      })
+    }
+  }
+
+  async function updateTaskStatus(task, status) {
+    if (status === 'completed') {
+      setActionError('')
+      setSuccessMessage('')
+      await loadSkillAssessment(task)
+      return
+    }
+
+    const taskId = task._id
     setUpdatingTaskId(taskId)
     setActionError('')
     setSuccessMessage('')
@@ -1473,14 +1655,7 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
     if (!response.ok) {
       throw new Error(body?.message || `Could not save video progress (HTTP ${response.status}).`)
     }
-    if (
-      body?.data?.videoId !== progress.videoId ||
-      !Number.isFinite(body.data.positionSeconds) ||
-      body.data.positionSeconds < 0 ||
-      !Number.isFinite(body.data.durationSeconds) ||
-      body.data.durationSeconds <= 0 ||
-      body.data.positionSeconds > body.data.durationSeconds
-    ) {
+    if (!isValidVideoProgressRecord(body?.data, [progress.videoId])) {
       throw new Error('The server returned unexpected saved video progress.')
     }
     setVideoProgressResult((current) => (
@@ -1488,6 +1663,27 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
         ? { ...current, data: { ...current.data, [body.data.videoId]: body.data }, error: '' }
         : current
     ))
+  }
+
+  async function onProgressSessionStart(videoId) {
+    const response = await fetch(`${VIDEO_PROGRESS_API_URL}/session`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ videoId }),
+    })
+    const body = await response.json().catch(() => null)
+    if (!response.ok) {
+      throw new Error(body?.message || `Could not start video progress tracking (HTTP ${response.status}).`)
+    }
+    if (
+      body?.data?.videoId !== videoId ||
+      !Number.isSafeInteger(body.data.playbackSessionVersion) ||
+      body.data.playbackSessionVersion < 1
+    ) {
+      throw new Error('The server returned an invalid video playback session.')
+    }
+    return body.data.playbackSessionVersion
   }
 
   const progress = calculateRoadmapProgress(tasks)
@@ -1498,7 +1694,7 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
         <div>
           <span className="section-overline">YOUR PERSONAL LEARNING PLAN</span>
           <h2>Learning roadmap</h2>
-          <p className="panel-description">Turn the missing skills from your analysis into focused, practical steps.</p>
+          <p className="panel-description">Turn saved skill gaps and recent assessment results into focused, practical steps.</p>
         </div>
       </div>
 
@@ -1513,7 +1709,9 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
           </div>
         ) : analyses.length === 0 ? (
           <div className="roadmap-state">
-            <p>No analyses are saved to this browser profile yet. Run a new skill analysis to create a private roadmap.</p>
+            <p>{sessionStatus === 'signedIn'
+              ? 'No analyses are saved to your signed-in student profile yet. Run a new skill analysis while signed in to create a roadmap.'
+              : 'No analyses are saved to this browser profile yet. Run a new skill analysis to create a private roadmap.'}</p>
             <p className="roadmap-privacy-note">Older analyses created before browser-profile saving was enabled cannot be safely claimed.</p>
             <button type="button" className="primary-button" onClick={() => onNavigate('Skill Analysis')}>
               Start a skill analysis <Icon name="arrow" size={16} />
@@ -1530,13 +1728,18 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
                 setSelectedAnalysisId(event.target.value)
               }}
             >
+              {!selectedAnalysisId && profileTargetRole && (
+                <option value="" disabled>No saved analysis for {profileTargetRole}</option>
+              )}
               {analyses.map((analysis) => (
                 <option key={analysis._id} value={analysis._id}>
                   {analysis.role} · {analysis.matchPercentage}% match · {formatHistoryDate(analysis.createdAt)}
                 </option>
               ))}
             </select>
-            <p className="roadmap-privacy-note">Only analyses saved from this browser profile are available here.</p>
+            <p className="roadmap-privacy-note">{sessionStatus === 'signedIn'
+              ? 'Only analyses linked to your signed-in student profile are available here.'
+              : 'Only analyses saved from this browser profile are available here.'}</p>
           </>
         )}
       </section>
@@ -1550,12 +1753,25 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
         </div>
       )}
 
-      {!analysesLoading && !loadError && analyses.length > 0 && !roadmapLoading && !roadmapData && (
+      {!analysesLoading && !loadError && analyses.length > 0 && !selectedAnalysisId && (
+        <section className="panel roadmap-empty">
+          <span className="section-overline">TARGET ROLE CHANGED</span>
+          <h3>No saved analysis for {profileTargetRole}</h3>
+          <p className="panel-description">
+            Your earlier analyses and roadmaps are still saved. Run a new analysis for this role to build a matching roadmap.
+          </p>
+          <button type="button" className="primary-button" onClick={() => onNavigate('Skill Analysis')}>
+            Analyze my skills <Icon name="arrow" size={16} />
+          </button>
+        </section>
+      )}
+
+      {!analysesLoading && !loadError && analyses.length > 0 && selectedAnalysisId && !roadmapLoading && !roadmapData && (
         <section className="panel roadmap-empty">
           <span className="section-overline">READY WHEN YOU ARE</span>
           <h3>Build a roadmap from this analysis</h3>
           <p className="panel-description">
-            Tasks will be generated from its missing skills and use the existing beginner learning guidance.
+            Tasks use this analysis, recent assessment outcomes, prerequisite order, and the existing beginner learning guidance.
           </p>
           <button type="button" className="primary-button" onClick={createRoadmap} disabled={creating}>
             {creating ? 'Generating…' : 'Generate my roadmap'} <Icon name="arrow" size={16} />
@@ -1638,15 +1854,15 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
                   watchingVideoId={watchingVideoId}
                   videoProgress={videoProgress}
                   videoProgressLoading={videoProgressLoading}
-                  videoProgressError={videoProgressError}
                   sessionStatus={sessionStatus}
                   onToggleVideo={(videoId) => {
                     setVideoPlayerError('')
                     setWatchingVideoId((currentId) => currentId === videoId ? '' : videoId)
                   }}
                   onProgressSave={saveWatchedVideoProgress}
+                  onProgressSessionStart={onProgressSessionStart}
                   onProgressError={setVideoPlayerError}
-                  onStatusChange={(status) => updateTaskStatus(task._id, status)}
+                  onStatusChange={(status) => updateTaskStatus(task, status)}
                 />
               ))}
             </section>
@@ -1662,6 +1878,165 @@ function LearningRoadmapPage({ onNavigate, sessionStatus, studentId }) {
         <p className={`roadmap-feedback ${actionError ? 'roadmap-error' : 'roadmap-success'}`} role={actionError ? 'alert' : 'status'}>
           {actionError || successMessage}
         </p>
+      )}
+      {skillAssessmentDialog && (
+        <div className="skill-assessment-backdrop">
+          <section
+            className="panel skill-assessment-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="skill-assessment-title"
+          >
+            <header className="skill-assessment-heading">
+              <div>
+                <span className="section-overline">SKILL COMPLETION CHECK</span>
+                <h2 id="skill-assessment-title">{skillAssessmentDialog.task.skillName} assessment</h2>
+                <p>Answer every question. Your result is scored and saved securely.</p>
+              </div>
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={skillAssessmentDialog.submitting}
+                onClick={closeSkillAssessment}
+              >
+                Cancel
+              </button>
+            </header>
+            {skillAssessmentDialog.loading ? (
+              <p className="history-state" role="status">Loading {skillAssessmentDialog.task.skillName} assessment…</p>
+            ) : skillAssessmentDialog.error && skillAssessmentDialog.questions.length === 0 ? (
+              <div className="history-state history-error" role="alert">
+                <p>{skillAssessmentDialog.error}</p>
+                {sessionStatus === 'signedOut' && (
+                  <button className="text-link" type="button" onClick={() => onNavigate('Profile')}>
+                    Sign in to start an assessment
+                  </button>
+                )}
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => loadSkillAssessment(skillAssessmentDialog.task, true)}
+                >
+                  Retry loading assessment
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={submitSkillAssessment}>
+                {skillAssessmentDialog.error && (
+                  <p className="history-state history-error" role="alert">{skillAssessmentDialog.error}</p>
+                )}
+                <p className="assessment-unanswered" role="status">
+                  {15 - getUnansweredSkillQuestionCount(skillAssessmentDialog)} of 15 answered ·{' '}
+                  {getUnansweredSkillQuestionCount(skillAssessmentDialog)} unanswered
+                </p>
+                {skillAssessmentDialog.questions.map((question, index) => (
+                  <fieldset className="assessment-question" key={question.id}>
+                    <legend>
+                      <span className="section-overline">Question {index + 1} of 15 · {question.skill}</span>
+                      {question.prompt}
+                    </legend>
+                    <div className="assessment-options">
+                      {question.options.map((option) => (
+                        <label
+                          className={`assessment-option ${skillAssessmentDialog.answers[question.id] === option.id ? 'selected' : ''}`}
+                          key={option.id}
+                        >
+                          <input
+                            type="radio"
+                            name={`skill-assessment-${question.id}`}
+                            value={option.id}
+                            checked={skillAssessmentDialog.answers[question.id] === option.id}
+                            disabled={skillAssessmentDialog.submitting || Boolean(skillAssessmentDialog.result)}
+                            onChange={() => dispatchSkillAssessment({
+                              type: 'answer',
+                              questionId: question.id,
+                              optionId: option.id,
+                            })}
+                          />
+                          <span>{option.text}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {skillAssessmentDialog.result?.feedback?.find((item) => item.questionId === question.id && !item.isCorrect) && (
+                      <p className="assessment-answer-feedback">
+                        <strong>
+                          Correct answer:{' '}
+                          {skillAssessmentDialog.result.feedback.find((item) => item.questionId === question.id).correctAnswer}
+                        </strong>
+                        <span>{skillAssessmentDialog.result.feedback.find((item) => item.questionId === question.id).explanation}</span>
+                      </p>
+                    )}
+                  </fieldset>
+                ))}
+                {skillAssessmentDialog.result && (
+                  <p className={`assessment-result ${skillAssessmentDialog.result.passed ? '' : 'assessment-result-failed'}`} role="status">
+                    <strong>
+                      {skillAssessmentDialog.completionError
+                        ? `Passed: ${skillAssessmentDialog.result.correctAnswers}/15 (${skillAssessmentDialog.result.percentage}%).`
+                        : skillAssessmentDialog.result.passed
+                          ? `PASS — ${skillAssessmentDialog.result.correctAnswers}/15 (${skillAssessmentDialog.result.percentage}%).`
+                          : `FAIL — ${skillAssessmentDialog.result.correctAnswers}/15 (${skillAssessmentDialog.result.percentage}%).`}
+                    </strong>
+                    {skillAssessmentDialog.completionError && (
+                      <span>{skillAssessmentDialog.completionError}</span>
+                    )}
+                    {!skillAssessmentDialog.result.passed && (
+                      <span>A passing score is required. Retry when you’re ready.</span>
+                    )}
+                  </p>
+                )}
+                {skillAssessmentDialog.result?.recommendations?.length > 0 && (
+                  <section className="assessment-recommendations" aria-label="Recommended lessons based on your results">
+                    <strong>Recommended lessons for missed objectives</strong>
+                    {skillAssessmentDialog.result.recommendations.map((recommendation) => (
+                      <a
+                        href={getYoutubeSearchUrl(recommendation.skill, recommendation.title)}
+                        key={`${recommendation.skill}-${recommendation.objective}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {recommendation.title}
+                      </a>
+                    ))}
+                  </section>
+                )}
+                <div className="skill-assessment-actions">
+                  {skillAssessmentDialog.completionError ? (
+                    <button
+                      className="primary-button assessment-submit"
+                      type="button"
+                      disabled={skillAssessmentDialog.submitting}
+                      onClick={() => saveSkillCompletion(
+                        skillAssessmentDialog.task,
+                        skillAssessmentDialog.result.id,
+                      )}
+                    >
+                      {skillAssessmentDialog.submitting ? 'Saving…' : 'Save skill completion'}
+                    </button>
+                  ) : skillAssessmentDialog.result?.passed ? (
+                    <span className="skill-assessment-saving" role="status">Saving completed skill…</span>
+                  ) : skillAssessmentDialog.result ? (
+                    <button
+                      className="primary-button assessment-submit"
+                      type="button"
+                      onClick={() => loadSkillAssessment(skillAssessmentDialog.task, true)}
+                    >
+                      Retry assessment
+                    </button>
+                  ) : (
+                    <button
+                      className="primary-button assessment-submit"
+                      type="submit"
+                      disabled={skillAssessmentDialog.submitting || !hasAnsweredEverySkillQuestion(skillAssessmentDialog)}
+                    >
+                      {skillAssessmentDialog.submitting ? 'Submitting…' : 'Submit Assessment'}
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </section>
+        </div>
       )}
     </div>
   )
@@ -1689,6 +2064,7 @@ function AssessmentsPage() {
         const [rolesResponse, analysesResponse] = await Promise.all([
           fetch(`${SKILL_ANALYSIS_API_URL}/roles`, { signal: controller.signal }),
           fetch(ANALYSIS_HISTORY_API_URL, {
+            credentials: 'include',
             headers: getOwnerHeaders(),
             signal: controller.signal,
           }),
@@ -1787,6 +2163,7 @@ function AssessmentsPage() {
     async function loadHistory() {
       try {
         const response = await fetch(`${ASSESSMENTS_API_URL}/history`, {
+          credentials: 'include',
           headers: getOwnerHeaders(),
           signal: controller.signal,
         })
@@ -1804,6 +2181,8 @@ function AssessmentsPage() {
             !Number.isInteger(attempt?.percentage) ||
             !Number.isInteger(attempt?.correctAnswers) ||
             !Number.isInteger(attempt?.totalQuestions) ||
+            (attempt?.skill !== undefined && typeof attempt.skill !== 'string') ||
+            (attempt?.passed !== undefined && typeof attempt.passed !== 'boolean') ||
             Number.isNaN(Date.parse(attempt?.completedAt)))
         ) {
           throw new Error('The server returned unexpected assessment history.')
@@ -2317,24 +2696,42 @@ function ProfilePage({ profile, sessionStatus, sessionError, onProfileChange }) 
   )
 }
 
-function DashboardPage({ onNavigate }) {
-  const [analyses, setAnalyses] = useState([])
-  const [analysesLoading, setAnalysesLoading] = useState(true)
-  const [analysisError, setAnalysisError] = useState('')
+function DashboardPage({ onNavigate, sessionStatus, profile, sessionError }) {
+  const [analysisResult, setAnalysisResult] = useState(null)
   const [analysisRefreshKey, setAnalysisRefreshKey] = useState(0)
+  const [careerInsightsResult, setCareerInsightsResult] = useState(null)
+  const [careerInsightsRefreshKey, setCareerInsightsRefreshKey] = useState(0)
   const [roadmapResult, setRoadmapResult] = useState(null)
   const [roadmapRefreshKey, setRoadmapRefreshKey] = useState(0)
   const [assessmentHistory, setAssessmentHistory] = useState(null)
   const [assessmentRefreshKey, setAssessmentRefreshKey] = useState(0)
+  const hasAuthenticatedProfile = sessionStatus === 'signedIn' && Boolean(profile?._id)
+  const currentAnalysisResult = hasAuthenticatedProfile &&
+    analysisResult?.studentId === profile._id &&
+    analysisResult.refreshKey === analysisRefreshKey
+    ? analysisResult
+    : null
+  const currentCareerInsightsResult = hasAuthenticatedProfile &&
+    careerInsightsResult?.studentId === profile._id &&
+    careerInsightsResult.targetRole === profile.targetRole &&
+    careerInsightsResult.refreshKey === careerInsightsRefreshKey
+    ? careerInsightsResult
+    : null
+  const analyses = currentAnalysisResult?.data || []
+  const analysesLoading = sessionStatus === 'loading' || (
+    hasAuthenticatedProfile &&
+    (!currentAnalysisResult || !currentCareerInsightsResult)
+  )
+  const analysisError = currentAnalysisResult?.error || currentCareerInsightsResult?.error || ''
 
   useEffect(() => {
     const controller = new AbortController()
+    if (!hasAuthenticatedProfile) return () => controller.abort()
 
     async function fetchAnalyses() {
-      setAnalysesLoading(true)
-      setAnalysisError('')
       try {
         const response = await fetch(ANALYSIS_HISTORY_API_URL, {
+          credentials: 'include',
           headers: getOwnerHeaders(),
           signal: controller.signal,
         })
@@ -2346,46 +2743,99 @@ function DashboardPage({ onNavigate }) {
           throw new Error('The server returned an unexpected analysis history.')
         }
 
-        const latestAnalysis = body.data[0]
-        if (
-          latestAnalysis &&
-          (typeof latestAnalysis._id !== 'string' ||
-            typeof latestAnalysis.role !== 'string' ||
-            Number.isNaN(Date.parse(latestAnalysis.createdAt)) ||
-            !Array.isArray(latestAnalysis.matchedSkills) ||
-            latestAnalysis.matchedSkills.some((skill) => typeof skill !== 'string') ||
-            !Array.isArray(latestAnalysis.missingSkills) ||
-            latestAnalysis.missingSkills.some((skill) => typeof skill?.name !== 'string'))
-        ) {
+        if (body.data.some((analysis) => (
+          typeof analysis?._id !== 'string' ||
+          typeof analysis.role !== 'string' ||
+          Number.isNaN(Date.parse(analysis.createdAt)) ||
+          !Array.isArray(analysis.matchedSkills) ||
+          analysis.matchedSkills.some((skill) => typeof skill !== 'string') ||
+          !Array.isArray(analysis.missingSkills) ||
+          analysis.missingSkills.some((skill) => typeof skill?.name !== 'string')
+        ))) {
           throw new Error('The latest saved analysis is missing skill data.')
         }
-        setAnalyses(body.data)
+        setAnalysisResult({
+          studentId: profile._id,
+          refreshKey: analysisRefreshKey,
+          data: body.data,
+          error: '',
+        })
       } catch (error) {
         if (error.name !== 'AbortError') {
-          setAnalyses([])
-          setAnalysisError(getNetworkErrorMessage(error))
+          setAnalysisResult({
+            studentId: profile._id,
+            refreshKey: analysisRefreshKey,
+            data: [],
+            error: getNetworkErrorMessage(error),
+          })
         }
-      } finally {
-        if (!controller.signal.aborted) setAnalysesLoading(false)
       }
     }
 
     fetchAnalyses()
     return () => controller.abort()
-  }, [analysisRefreshKey])
+  }, [analysisRefreshKey, hasAuthenticatedProfile, profile?._id, sessionStatus])
 
-  const latestAnalysis = analyses[0] || null
+  useEffect(() => {
+    const controller = new AbortController()
+    if (!hasAuthenticatedProfile) return () => controller.abort()
+
+    async function fetchCareerInsights() {
+      try {
+        const response = await fetch(CAREER_RECOMMENDATIONS_API_URL, {
+          credentials: 'include',
+          headers: getOwnerHeaders(),
+          signal: controller.signal,
+        })
+        const body = await response.json().catch(() => null)
+        if (!response.ok) {
+          throw new Error(body?.message || `Could not load your career insights (HTTP ${response.status}).`)
+        }
+        if (!isValidDashboardCareerInsights(body?.data, profile.targetRole)) {
+          throw new Error('The server returned career insights for a different role or with incomplete skill data.')
+        }
+        setCareerInsightsResult({
+          studentId: profile._id,
+          targetRole: profile.targetRole,
+          refreshKey: careerInsightsRefreshKey,
+          data: body.data,
+          error: '',
+        })
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          setCareerInsightsResult({
+            studentId: profile._id,
+            targetRole: profile.targetRole,
+            refreshKey: careerInsightsRefreshKey,
+            data: null,
+            error: getNetworkErrorMessage(error),
+          })
+        }
+      }
+    }
+
+    fetchCareerInsights()
+    return () => controller.abort()
+  }, [
+    careerInsightsRefreshKey,
+    hasAuthenticatedProfile,
+    profile?._id,
+    profile?.targetRole,
+  ])
+
+  const latestAnalysis = analyses.find((analysis) => analysis.role === profile?.targetRole) || null
+  const careerInsights = currentCareerInsightsResult?.data || null
 
   useEffect(() => {
     const controller = new AbortController()
 
-    if (!latestAnalysis || analysisError) return () => controller.abort()
+    if (!hasAuthenticatedProfile || !latestAnalysis || analysisError) return () => controller.abort()
 
     async function fetchRoadmap() {
       try {
         const response = await fetch(
           `${ROADMAPS_API_URL}?analysisId=${encodeURIComponent(latestAnalysis._id)}`,
-          { headers: getOwnerHeaders(), signal: controller.signal },
+          { credentials: 'include', headers: getOwnerHeaders(), signal: controller.signal },
         )
         const body = await response.json().catch(() => null)
         if (!response.ok) {
@@ -2407,6 +2857,7 @@ function DashboardPage({ onNavigate }) {
         }
         setRoadmapResult({
           analysisId: latestAnalysis._id,
+          studentId: profile._id,
           refreshKey: roadmapRefreshKey,
           data: body.data,
           error: '',
@@ -2415,6 +2866,7 @@ function DashboardPage({ onNavigate }) {
         if (error.name !== 'AbortError') {
           setRoadmapResult({
             analysisId: latestAnalysis._id,
+            studentId: profile._id,
             refreshKey: roadmapRefreshKey,
             data: null,
             error: getNetworkErrorMessage(error),
@@ -2425,15 +2877,16 @@ function DashboardPage({ onNavigate }) {
 
     fetchRoadmap()
     return () => controller.abort()
-  }, [analysisError, latestAnalysis, roadmapRefreshKey])
+  }, [analysisError, hasAuthenticatedProfile, latestAnalysis, profile?._id, roadmapRefreshKey])
 
   useEffect(() => {
     const controller = new AbortController()
 
     async function fetchAssessmentCount() {
-      setAssessmentHistory(null)
+      if (!hasAuthenticatedProfile) return
       try {
         const response = await fetch(`${ASSESSMENTS_API_URL}/history`, {
+          credentials: 'include',
           headers: getOwnerHeaders(),
           signal: controller.signal,
         })
@@ -2441,32 +2894,59 @@ function DashboardPage({ onNavigate }) {
         if (!response.ok) {
           throw new Error(body?.message || `Could not load assessment history (HTTP ${response.status}).`)
         }
-        if (!Number.isInteger(body?.count) || body.count < 0 || !Array.isArray(body?.data)) {
+        if (!isValidDashboardAssessmentHistory(body)) {
           throw new Error('The server returned unexpected assessment history.')
         }
-        setAssessmentHistory({ count: body.count, error: '' })
+        setAssessmentHistory({
+          studentId: profile._id,
+          refreshKey: assessmentRefreshKey,
+          count: body.count,
+          data: body.data,
+          error: '',
+        })
       } catch (error) {
         if (error.name !== 'AbortError') {
-          setAssessmentHistory({ count: null, error: getNetworkErrorMessage(error) })
+          setAssessmentHistory({
+            studentId: profile._id,
+            refreshKey: assessmentRefreshKey,
+            count: null,
+            data: [],
+            error: getNetworkErrorMessage(error),
+          })
         }
       }
     }
 
     fetchAssessmentCount()
     return () => controller.abort()
-  }, [assessmentRefreshKey])
+  }, [assessmentRefreshKey, hasAuthenticatedProfile, profile?._id])
 
   const currentRoadmapResult = latestAnalysis &&
     roadmapResult?.analysisId === latestAnalysis._id &&
+    roadmapResult.studentId === profile?._id &&
     roadmapResult.refreshKey === roadmapRefreshKey
     ? roadmapResult
+    : null
+  const currentAssessmentHistory = hasAuthenticatedProfile &&
+    assessmentHistory?.studentId === profile._id &&
+    assessmentHistory.refreshKey === assessmentRefreshKey
+    ? assessmentHistory
     : null
   const roadmap = currentRoadmapResult?.data || null
   const roadmapLoading = Boolean(latestAnalysis && !analysisError && !currentRoadmapResult)
   const roadmapError = currentRoadmapResult?.error || ''
-  const matchedSkills = latestAnalysis?.matchedSkills || []
-  const missingSkills = latestAnalysis?.missingSkills || []
-  const requiredSkillCount = matchedSkills.length + missingSkills.length
+  const matchedSkills = careerInsights?.activeRole.matchedSkills || latestAnalysis?.matchedSkills || []
+  const missingSkills = careerInsights
+    ? careerInsights.activeRole.missingSkills.map((name) => ({ name }))
+    : latestAnalysis?.missingSkills || []
+  const requiredSkillCount = careerInsights?.activeRole.requiredSkillCount ||
+    matchedSkills.length + missingSkills.length
+  const dashboardAnalysis = careerInsights
+    ? {
+        matchedSkills,
+        missingSkills,
+      }
+    : latestAnalysis
   const snapshotSkills = [
     ...matchedSkills.map((name) => ({ name, label: 'Matched', tone: 'matched' })),
     ...missingSkills.map((skill) => ({ name: skill.name, label: 'To improve', tone: 'missing' })),
@@ -2475,66 +2955,117 @@ function DashboardPage({ onNavigate }) {
   const roadmapProgress = calculateRoadmapProgress(roadmap?.tasks)
   const { completedTasks: roadmapCompletedTasks, totalTasks: roadmapTotalTasks } = roadmapProgress
   const roadmapCompletionPercentage = roadmapProgress.completionPercentage
+  const additionalRoadmapSkills = careerInsights
+    ? [
+        ...careerInsights.activeRole.prioritizedLearningTasks.map((task) => task.name),
+        ...careerInsights.activeRole.completedSkills,
+      ]
+    : []
+  const skillCounts = calculateDashboardSkillCounts(
+    dashboardAnalysis,
+    roadmap,
+    latestAnalysis,
+    additionalRoadmapSkills,
+  )
+  const accountLoading = sessionStatus === 'loading'
+  const accountUnavailable = sessionStatus === 'error'
+  const unavailableMessage = sessionError || 'Your signed-in profile could not be loaded.'
   const metrics = [
     {
-      label: 'Skills Matched',
-      value: analysesLoading ? 'Loading…' : analysisError ? 'Unavailable' : latestAnalysis ? String(matchedSkills.length) : 'No data yet',
-      detail: analysisError
-        ? 'Could not load saved analysis'
-        : latestAnalysis
-          ? `of ${requiredSkillCount} required skills`
-          : 'No saved analysis yet',
+      label: 'Total Skills',
+      value: accountLoading || analysesLoading
+        ? 'Loading…'
+        : accountUnavailable || analysisError
+          ? 'Unavailable'
+          : !hasAuthenticatedProfile
+            ? 'Sign in'
+            : careerInsights
+              ? String(skillCounts.totalSkills)
+              : 'No data yet',
+      detail: accountUnavailable
+        ? unavailableMessage
+        : !hasAuthenticatedProfile
+          ? 'Sign in to view your student dashboard'
+          : analysisError
+            ? 'Could not load saved analysis'
+        : careerInsights
+          ? `Required skills for ${profile.targetRole}`
+          : `No analysis saved for ${profile.targetRole}`,
       icon: 'target',
       color: 'blue',
     },
     {
-      label: 'Skills to Improve',
-      value: analysesLoading ? 'Loading…' : analysisError ? 'Unavailable' : latestAnalysis ? String(missingSkills.length) : 'No data yet',
-      detail: analysisError
-        ? 'Could not load saved analysis'
-        : latestAnalysis
-          ? 'Required skills missing from your analysis'
-          : 'No saved analysis yet',
+      label: 'Skills Completed',
+      value: accountLoading || analysesLoading || roadmapLoading
+        ? 'Loading…'
+        : accountUnavailable || analysisError || roadmapError
+          ? 'Unavailable'
+          : !hasAuthenticatedProfile
+            ? 'Sign in'
+            : careerInsights
+              ? String(skillCounts.completedSkills)
+              : 'No data yet',
+      detail: accountUnavailable
+        ? unavailableMessage
+        : !hasAuthenticatedProfile
+          ? 'Sign in to view your student dashboard'
+          : analysisError || roadmapError
+            ? 'Could not verify saved roadmap progress'
+            : !careerInsights
+              ? `No analysis saved for ${profile?.targetRole || 'your target role'}`
+              : roadmap
+                ? 'Completed with saved assessment or practical evidence'
+                : 'No saved roadmap evidence yet',
+      icon: 'trending',
+      color: 'purple',
+    },
+    {
+      label: 'Skills Remaining',
+      value: accountLoading || analysesLoading || roadmapLoading
+        ? 'Loading…'
+        : accountUnavailable || analysisError || roadmapError
+          ? 'Unavailable'
+          : !hasAuthenticatedProfile
+            ? 'Sign in'
+            : careerInsights
+              ? String(skillCounts.remainingSkills)
+              : 'No data yet',
+      detail: accountUnavailable
+        ? unavailableMessage
+        : !hasAuthenticatedProfile
+          ? 'Sign in to view your student dashboard'
+          : analysisError || roadmapError
+            ? 'Could not verify saved roadmap progress'
+            : careerInsights
+              ? `Out of ${skillCounts.totalSkills} required skills`
+              : `No analysis saved for ${profile?.targetRole || 'your target role'}`,
       icon: 'trending',
       color: 'purple',
     },
     {
       label: 'Assessments Completed',
-      value: !assessmentHistory
+      value: accountUnavailable
+        ? 'Unavailable'
+        : accountLoading || !currentAssessmentHistory
         ? 'Loading…'
-        : assessmentHistory.error
+        : currentAssessmentHistory.error
           ? 'Unavailable'
-          : String(assessmentHistory.count),
-      detail: !assessmentHistory
+          : !hasAuthenticatedProfile
+            ? 'Sign in'
+          : String(currentAssessmentHistory.count),
+      detail: accountUnavailable
+        ? unavailableMessage
+        : !hasAuthenticatedProfile
+          ? 'Sign in to view your student dashboard'
+        : !currentAssessmentHistory
         ? 'Loading saved assessment history'
-        : assessmentHistory.error
+        : currentAssessmentHistory.error
           ? 'Could not load assessment history'
-          : assessmentHistory.count === 0
+          : currentAssessmentHistory.count === 0
             ? 'No assessments completed yet'
-            : `${assessmentHistory.count} completed assessment${assessmentHistory.count === 1 ? '' : 's'}`,
+            : `${currentAssessmentHistory.count} completed assessment${currentAssessmentHistory.count === 1 ? '' : 's'}`,
       icon: 'clipboard',
       color: 'green',
-    },
-    {
-      label: 'Learning Progress',
-      value: analysesLoading || roadmapLoading
-        ? 'Loading…'
-        : analysisError || roadmapError
-          ? 'Unavailable'
-          : !latestAnalysis || !roadmap
-            ? 'No data yet'
-            : `${roadmapCompletionPercentage}%`,
-      detail: analysisError
-        ? 'Could not load saved analysis'
-        : roadmapError
-          ? 'Could not load saved roadmap'
-          : !latestAnalysis
-            ? 'No saved analysis yet'
-            : !roadmap
-              ? 'No roadmap saved yet for this analysis'
-              : `${roadmapCompletedTasks} of ${roadmapTotalTasks} tasks completed`,
-      icon: 'progress',
-      color: 'orange',
     },
   ]
 
@@ -2547,12 +3078,15 @@ function DashboardPage({ onNavigate }) {
       {analysisError && (
         <div className="panel roadmap-state roadmap-error" role="alert">
           <p>{analysisError}</p>
-          <button type="button" className="secondary-button" onClick={() => setAnalysisRefreshKey((key) => key + 1)}>Try again</button>
+          <button type="button" className="secondary-button" onClick={() => {
+            setAnalysisRefreshKey((key) => key + 1)
+            setCareerInsightsRefreshKey((key) => key + 1)
+          }}>Try again</button>
         </div>
       )}
-      {assessmentHistory?.error && (
+      {currentAssessmentHistory?.error && (
         <div className="panel roadmap-state roadmap-error" role="alert">
-          <p>{assessmentHistory.error}</p>
+          <p>{currentAssessmentHistory.error}</p>
           <button type="button" className="secondary-button" onClick={() => setAssessmentRefreshKey((key) => key + 1)}>Try again</button>
         </div>
       )}
@@ -2562,19 +3096,44 @@ function DashboardPage({ onNavigate }) {
         <div className="banner-decoration decoration-two" />
         <div className="banner-copy">
           <span className="banner-kicker"><span className="status-dot" /> YOUR TARGET ROLE</span>
-          <h2>{latestAnalysis?.role || (analysesLoading ? 'Loading your analysis…' : analysisError ? 'Target role unavailable' : 'No target role yet')}</h2>
-          <p>{latestAnalysis ? 'Based on your latest saved skill analysis.' : analysisError ? 'The saved analysis could not be loaded.' : 'Run a skill analysis to set your target role.'}</p>
-          {latestAnalysis && (
+          <h2>{accountLoading
+            ? 'Loading your profile…'
+            : accountUnavailable
+              ? 'Profile unavailable'
+              : profile?.targetRole || 'Sign in to view your target role'}</h2>
+          <p>{accountUnavailable
+            ? unavailableMessage
+            : profile
+            ? `${profile.name} · ${profile.email}`
+              : sessionStatus === 'signedOut'
+                ? 'Sign in to see your student profile and saved progress.'
+                : analysesLoading
+                  ? 'Loading your saved skill analysis…'
+                  : analysisError
+                    ? 'The saved analysis could not be loaded.'
+                    : 'No signed-in student profile is available.'}</p>
+          {profile && (
             <div className="banner-tags">
-              <span>{matchedSkills.length} of {requiredSkillCount} skills matched</span>
-              <span>Analysis from {formatHistoryDate(latestAnalysis.createdAt)}</span>
+              <span>{profile.degree}</span>
+              <span>{profile.college}</span>
+              <span>Class of {profile.graduationYear}</span>
+            </div>
+          )}
+          {careerInsights && (
+            <div className="banner-tags">
+              <span>{matchedSkills.length} of {requiredSkillCount} skills represented in saved data</span>
+              {latestAnalysis && <span>Analysis from {formatHistoryDate(latestAnalysis.createdAt)}</span>}
             </div>
           )}
         </div>
         <div className="banner-action">
           <div className="banner-orbit"><div className="orbit-core"><Icon name="code" size={30} /></div></div>
-          <button className="primary-button" type="button" onClick={() => onNavigate('Skill Analysis')}>
-            Analyze My Skills <Icon name="arrow" size={17} />
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => onNavigate(profile ? 'Skill Analysis' : 'Profile')}
+          >
+            {profile ? 'Analyze My Skills' : 'View Profile'} <Icon name="arrow" size={17} />
           </button>
         </div>
       </section>
@@ -2585,15 +3144,22 @@ function DashboardPage({ onNavigate }) {
             <div><span className="section-overline">YOUR PROFILE</span><h2>Skill snapshot</h2></div>
             <button type="button" className="text-link" onClick={() => onNavigate('Skill Analysis')}>View all <Icon name="arrow" size={15} /></button>
           </div>
-          <p className="panel-description">Your skills compared to the role you’re working toward.</p>
+          <p className="panel-description">
+            {profile
+              ? `Your saved skills, assessment results, and roadmap evidence compared with ${profile.targetRole} requirements.`
+              : 'Sign in to see your student-specific skill data.'}
+          </p>
           {analysesLoading ? (
             <p className="panel-description" role="status">Loading your latest saved analysis…</p>
           ) : analysisError ? (
             <div className="dashboard-state dashboard-state-error" role="alert">
               <p>Skill data could not be loaded.</p>
-              <button type="button" className="secondary-button" onClick={() => setAnalysisRefreshKey((key) => key + 1)}>Try again</button>
+              <button type="button" className="secondary-button" onClick={() => {
+                setAnalysisRefreshKey((key) => key + 1)
+                setCareerInsightsRefreshKey((key) => key + 1)
+              }}>Try again</button>
             </div>
-          ) : snapshotSkills.length > 0 ? (
+          ) : hasAuthenticatedProfile && snapshotSkills.length > 0 ? (
             <div className="skills-list">
               {snapshotSkills.map((skill, index) => (
                 <div className="skill-row" key={`${skill.name}-${index}`}>
@@ -2607,15 +3173,19 @@ function DashboardPage({ onNavigate }) {
                 </div>
               ))}
             </div>
+          ) : !hasAuthenticatedProfile ? (
+            <p className="panel-description">Sign in to view your student-specific skill snapshot.</p>
           ) : (
-            <p className="panel-description">{latestAnalysis ? 'No skill data is recorded for this analysis.' : 'No data yet. Run a skill analysis to see your skills here.'}</p>
+            <p className="panel-description">{careerInsights ? 'No skill data is available for this saved profile.' : latestAnalysis ? 'No skill data is recorded for this analysis.' : 'No data yet. Run a skill analysis to see your skills here.'}</p>
           )}
           {!analysisError && (
             <div className="skills-footnote">
               <span className="footnote-dot" />
-              {latestAnalysis
-                ? 'Skills are from your latest saved analysis in this browser profile.'
-                : 'No saved skill analysis is available in this browser profile.'}
+              {careerInsights
+                ? 'Coverage includes self-reported skills and passing assessment or completion evidence. Roadmap completion remains evidence-backed.'
+                : profile
+                  ? `No saved skill analysis is available for ${profile.targetRole}.`
+                  : 'Sign in to view your student-specific skill snapshot.'}
             </div>
           )}
         </section>
@@ -2625,7 +3195,7 @@ function DashboardPage({ onNavigate }) {
             <div><span className="section-overline">KEEP IT MOVING</span><h2>Learning roadmap</h2></div>
             <button type="button" className="more-button panel-more" aria-label="More roadmap options">···</button>
           </div>
-          <p className="panel-description">Tasks and progress from the roadmap saved for your latest analysis.</p>
+          <p className="panel-description">Tasks and completion evidence saved for your target role.</p>
           {roadmapError ? (
             <div className="roadmap-state roadmap-error" role="alert">
               <p>{roadmapError}</p>
@@ -2636,7 +3206,10 @@ function DashboardPage({ onNavigate }) {
           ) : analysisError ? (
             <div className="roadmap-state roadmap-error" role="alert">
               <p>Roadmap preview is unavailable because the saved analysis could not be loaded.</p>
-              <button type="button" className="secondary-button" onClick={() => setAnalysisRefreshKey((key) => key + 1)}>Try again</button>
+              <button type="button" className="secondary-button" onClick={() => {
+                setAnalysisRefreshKey((key) => key + 1)
+                setCareerInsightsRefreshKey((key) => key + 1)
+              }}>Try again</button>
             </div>
           ) : !latestAnalysis ? (
             <p className="panel-description">No data yet. Save a skill analysis to build a roadmap.</p>
@@ -2693,9 +3266,61 @@ function DashboardPage({ onNavigate }) {
         </section>
       </div>
 
+      <section className="panel dashboard-assessments">
+        <div className="panel-heading">
+          <div><span className="section-overline">SAVED RESULTS</span><h2>Recent assessment results</h2></div>
+          <button type="button" className="text-link" onClick={() => onNavigate('Assessments')}>View assessments <Icon name="arrow" size={15} /></button>
+        </div>
+        {accountLoading || (hasAuthenticatedProfile && !currentAssessmentHistory) ? (
+          <p className="panel-description" role="status">Loading your saved assessment results…</p>
+        ) : accountUnavailable ? (
+          <p className="panel-description" role="alert">{unavailableMessage}</p>
+        ) : !hasAuthenticatedProfile ? (
+          <p className="panel-description">Sign in to view assessment results saved to your student profile.</p>
+        ) : currentAssessmentHistory?.error ? (
+          <div className="dashboard-state dashboard-state-error" role="alert">
+            <p>{currentAssessmentHistory.error}</p>
+            <button type="button" className="secondary-button" onClick={() => setAssessmentRefreshKey((key) => key + 1)}>Try again</button>
+          </div>
+        ) : currentAssessmentHistory.data.length === 0 ? (
+          <p className="panel-description">No saved assessment results are available for your profile yet.</p>
+        ) : (
+          <div className="dashboard-assessment-list">
+            {currentAssessmentHistory.data.slice(0, 5).map((attempt) => (
+              <div className="dashboard-assessment-result" key={attempt.id}>
+                <div>
+                  <strong>{attempt.skill || attempt.role}</strong>
+                  <span>{attempt.skill ? attempt.role : 'Career assessment'} · {formatHistoryDate(attempt.completedAt)}</span>
+                </div>
+                <div className="dashboard-assessment-score">
+                  <strong>{attempt.correctAnswers}/{attempt.totalQuestions} · {attempt.percentage}%</strong>
+                  {typeof attempt.passed === 'boolean' && (
+                    <span className={attempt.passed ? 'assessment-passed' : 'assessment-not-passed'}>
+                      {attempt.passed ? 'Passed' : 'Not passed'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="dashboard-assistant-card" aria-labelledby="dashboard-assistant-title">
+        <div className="dashboard-assistant-icon"><Icon name="chat" size={24} /></div>
+        <div className="dashboard-assistant-copy">
+          <span className="section-overline">YOUR LOCAL CAREER MENTOR</span>
+          <h2 id="dashboard-assistant-title">AI Career Assistant</h2>
+          <p>Talk through career questions and get practical guidance grounded in your saved skills, assessments, and roadmap.</p>
+        </div>
+        <button className="primary-button" type="button" onClick={() => onNavigate('AI Career Assistant')}>
+          Start a conversation <Icon name="arrow" size={16} />
+        </button>
+      </section>
+
       <footer className="dashboard-footer">
         <span><span className="footer-sparkle">✦</span> Your career journey, one skill at a time.</span>
-        <span>Dashboard data comes from saved records in this browser profile.</span>
+        <span>Student progress comes from saved data for your signed-in profile.</span>
       </footer>
     </>
   )
@@ -2787,9 +3412,9 @@ function App() {
         <header className="topbar">
           <div className="mobile-brand"><Brand /></div>
           <div className="welcome">
-            <span className="eyebrow">{activePage === 'Students' ? 'STUDENT DIRECTORY' : activePage === 'Skill Analysis' ? 'CAREER PREPARATION' : activePage === 'Career Recommendations' ? 'CAREER EXPLORATION' : activePage === 'Assessments' ? 'SKILLS CHECK' : activePage === 'Learning Roadmap' ? 'PERSONALIZED LEARNING' : activePage === 'Profile' ? 'YOUR ACCOUNT' : 'YOUR CAREER DASHBOARD'}</span>
-            <h1>{activePage === 'Students' ? 'Student profiles' : activePage === 'Skill Analysis' ? 'Skill gap analysis' : activePage === 'Career Recommendations' ? 'Career recommendations' : activePage === 'Assessments' ? 'Assessments' : activePage === 'Learning Roadmap' ? 'Your learning roadmap' : activePage === 'Profile' ? 'Your profile' : 'Your dashboard'}</h1>
-            <p>{activePage === 'Students' ? 'View and register student profiles.' : activePage === 'Skill Analysis' ? 'Find a practical next step for your target role.' : activePage === 'Career Recommendations' ? 'Explore roles that align with the skills you reported.' : activePage === 'Assessments' ? 'Check your knowledge against skills for a target role.' : activePage === 'Learning Roadmap' ? 'Follow practical tasks tailored to your saved skill analysis.' : activePage === 'Profile' ? 'View and update your saved account details.' : 'Here’s your career prep at a glance.'}</p>
+            <span className="eyebrow">{activePage === 'Students' ? 'STUDENT DIRECTORY' : activePage === 'Skill Analysis' ? 'CAREER PREPARATION' : activePage === 'Career Recommendations' ? 'CAREER EXPLORATION' : activePage === 'AI Career Assistant' ? 'LOCAL AI MENTOR' : activePage === 'Assessments' ? 'SKILLS CHECK' : activePage === 'Learning Roadmap' ? 'PERSONALIZED LEARNING' : activePage === 'Profile' ? 'YOUR ACCOUNT' : 'YOUR CAREER DASHBOARD'}</span>
+            <h1>{activePage === 'Students' ? 'Student profiles' : activePage === 'Skill Analysis' ? 'Skill gap analysis' : activePage === 'Career Recommendations' ? 'Career recommendations' : activePage === 'AI Career Assistant' ? 'AI Career Assistant' : activePage === 'Assessments' ? 'Assessments' : activePage === 'Learning Roadmap' ? 'Your learning roadmap' : activePage === 'Profile' ? 'Your profile' : 'Your dashboard'}</h1>
+            <p>{activePage === 'Students' ? 'View and register student profiles.' : activePage === 'Skill Analysis' ? 'Find a practical next step for your target role.' : activePage === 'Career Recommendations' ? 'Explore roles that align with the skills you reported.' : activePage === 'AI Career Assistant' ? 'A private, local AI mentor for your career questions.' : activePage === 'Assessments' ? 'Check your knowledge against skills for a target role.' : activePage === 'Learning Roadmap' ? 'Follow practical tasks tailored to your saved skill analysis.' : activePage === 'Profile' ? 'View and update your saved account details.' : 'Here’s your career prep at a glance.'}</p>
           </div>
           <div className="topbar-actions">
                 <NotificationCenter
@@ -2817,10 +3442,27 @@ function App() {
               sessionError={sessionState.error}
               onProfileChange={handleProfileChange}
             />
-          ) : activePage === 'Students' ? <StudentsPage /> : activePage === 'Skill Analysis' ? <AnalysisPage /> : activePage === 'Career Recommendations' ? (
+          ) : activePage === 'Students' ? <StudentsPage /> : activePage === 'Skill Analysis' ? (
+            <AnalysisPage
+              sessionStatus={sessionState.status}
+              profile={sessionState.profile}
+              onProfileChange={handleProfileChange}
+            />
+          ) : activePage === 'Career Recommendations' ? (
             <CareerRecommendations
               apiUrl={CAREER_RECOMMENDATIONS_API_URL}
               getOwnerHeaders={getOwnerHeaders}
+              onNavigate={setActivePage}
+              studentId={sessionState.profile?._id}
+              profileTargetRole={sessionState.profile?.targetRole}
+            />
+          ) : activePage === 'AI Career Assistant' ? (
+            <CareerChat
+              key={sessionState.profile?._id || sessionState.status}
+              apiUrl={CAREER_CHAT_API_URL}
+              getOwnerHeaders={getOwnerHeaders}
+              sessionStatus={sessionState.status}
+              studentId={sessionState.profile?._id}
               onNavigate={setActivePage}
             />
           ) : activePage === 'Assessments' ? <AssessmentsPage /> : activePage === 'Learning Roadmap' ? (
@@ -2828,9 +3470,15 @@ function App() {
               onNavigate={setActivePage}
               sessionStatus={sessionState.status}
               studentId={sessionState.profile?._id}
+              profileTargetRole={sessionState.profile?.targetRole}
             />
           ) : (
-            <DashboardPage onNavigate={setActivePage} />
+            <DashboardPage
+              onNavigate={setActivePage}
+              sessionStatus={sessionState.status}
+              profile={sessionState.profile}
+              sessionError={sessionState.error}
+            />
           )}
         </div>
       </main>

@@ -117,6 +117,9 @@ const trustedHeaders = {
 test('validates required fields, email, graduation year, and supported roles', () => {
   const valid = profileInput()
   assert.equal(validateProfileInput(valid).email, 'taylor@example.com')
+  assert.throws(() => validateProfileInput({ ...valid, college: undefined }), (error) => (
+    error instanceof ProfileError && /required profile fields/.test(error.message)
+  ))
   for (const invalid of [
     { ...valid, name: '' },
     { ...valid, email: 'not-an-email' },
@@ -214,23 +217,34 @@ test('profile reads and edits require a session and stay scoped to that session'
   const updatedProfile = await fetch(`${baseUrl}/api/profile`, {
     method: 'PATCH',
     headers: { ...trustedHeaders, Cookie: firstCookie },
-    body: JSON.stringify(profileInput({ name: 'Taylor Updated', skills: ['React', 'Node.js'] })),
+    body: JSON.stringify(profileInput({
+      name: 'Taylor Updated',
+      targetRole: 'Backend Developer',
+      skills: ['React', 'Node.js'],
+    })),
   })
   assert.equal(updatedProfile.status, 200)
-  assert.equal((await updatedProfile.json()).data.name, 'Taylor Updated')
+  const updatedProfileBody = await updatedProfile.json()
+  assert.equal(updatedProfileBody.data.name, 'Taylor Updated')
+  assert.equal(updatedProfileBody.data.targetRole, 'Backend Developer')
 
   const reloadedProfile = await fetch(`${baseUrl}/api/profile`, {
     headers: { Cookie: firstCookie },
   })
-  assert.equal((await reloadedProfile.json()).data.name, 'Taylor Updated')
+  const reloadedProfileBody = await reloadedProfile.json()
+  assert.equal(reloadedProfileBody.data.name, 'Taylor Updated')
+  assert.equal(reloadedProfileBody.data.targetRole, 'Backend Developer')
 
   const otherProfile = await fetch(`${baseUrl}/api/profile`, {
     headers: { Cookie: secondCookie },
   })
-  assert.equal((await otherProfile.json()).data.email, 'casey@example.com')
+  const otherProfileBody = await otherProfile.json()
+  assert.equal(otherProfileBody.data.email, 'casey@example.com')
+  assert.equal(otherProfileBody.data.targetRole, 'Data Analyst')
 
   const persisted = [...StudentModel.students.values()].find((student) => student.email === 'taylor@example.com')
   assert.equal(persisted.name, 'Taylor Updated')
+  assert.equal(persisted.targetRole, 'Backend Developer')
   assert.deepEqual(persisted.skills, ['React', 'Node.js'])
   assert.equal(persisted.passwordHash.startsWith('scrypt$'), true)
 })

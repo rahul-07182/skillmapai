@@ -9,6 +9,7 @@ const assessmentsRouter = require('../routes/assessments')
 const {
   ASSESSMENT_HISTORY_LIMIT,
   ASSESSMENT_RECENT_ATTEMPTS_LIMIT,
+  SKILL_ASSESSMENT_PASSING_PERCENTAGE,
   AssessmentError,
   getAssessmentQuestions,
   listAssessmentHistory,
@@ -37,7 +38,7 @@ test('offers a larger multi-difficulty bank and returns seven role questions wit
   for (const [role, questions] of Object.entries(assessmentQuestions)) {
     const publicQuestions = await getAssessmentQuestions(role, { random: () => 0 })
     assert.equal(publicQuestions.length, 7)
-    assert.equal(questions.length, 21)
+    assert.equal(questions.length, 105)
     assert.deepEqual(
       getQuestionSet(role).map((question) => question.skill),
       skillRoles[role].map((skill) => skill.name),
@@ -45,9 +46,9 @@ test('offers a larger multi-difficulty bank and returns seven role questions wit
     assert.deepEqual(publicQuestions.map((question) => question.skill), skillRoles[role].map((skill) => skill.name))
     for (const { name: skill } of skillRoles[role]) {
       const skillQuestions = questions.filter((question) => question.skill === skill)
-      assert.equal(skillQuestions.length, 3)
-      assert.deepEqual(new Set(skillQuestions.map((question) => question.difficulty)), new Set(['Beginner', 'Intermediate', 'Advanced']))
-      assert.ok(new Set(skillQuestions.map((question) => question.id)).size === 3)
+      assert.equal(skillQuestions.length, 15)
+      assert.ok(new Set(skillQuestions.map((question) => question.id)).size === 15)
+      assert.ok(skillQuestions.every((question) => question.options.length === 4))
     }
 
     for (const question of publicQuestions) {
@@ -62,6 +63,43 @@ test('offers a larger multi-difficulty bank and returns seven role questions wit
       assert.ok(question.options.some((option) => option.id === authoredQuestion.correctOptionId))
     }
   }
+})
+
+test('returns only the configured questions for each selected skill without answer keys', async () => {
+  for (const [role, questions] of Object.entries(assessmentQuestions)) {
+    for (const { name: skill } of skillRoles[role]) {
+      const result = await getAssessmentQuestions(role, { skill, random: () => 0 })
+      const expected = questions.filter((question) => question.skill === skill)
+      assert.equal(result.length, 15)
+      assert.ok(result.every((question) => question.skill === skill))
+      assert.deepEqual(result.map((question) => question.id), expected.map((question) => question.id))
+      assert.ok(result.every((question) => !Object.hasOwn(question, 'correctOptionId')))
+    }
+  }
+})
+
+test('scores skill assessment answers against the server-side key and applies the pass threshold', async () => {
+  const role = 'Frontend Developer'
+  const skill = 'HTML'
+  const questions = assessmentQuestions[role].filter((question) => question.skill === skill)
+  const answers = questions.map((question, index) => ({
+    questionId: question.id,
+    selectedOptionId: index < 11
+      ? question.options.find((option) => option.id !== question.correctOptionId).id
+      : question.correctOptionId,
+  }))
+  const failed = scoreAssessment(role, answers, skill)
+  assert.equal(failed.totalQuestions, 15)
+  assert.equal(failed.percentage, 27)
+  assert.ok(failed.percentage < SKILL_ASSESSMENT_PASSING_PERCENTAGE)
+  assert.throws(() => scoreAssessment(role, answers.slice(1), skill), /Answer every question/)
+  assert.throws(() => scoreAssessment(role, answers, 'CSS'), /exactly once/)
+
+  const passed = scoreAssessment(role, questions.map((question) => ({
+    questionId: question.id,
+    selectedOptionId: question.correctOptionId,
+  })), skill)
+  assert.equal(passed.percentage, 100)
 })
 
 test('scores submitted answers against the server-side answer key', () => {
@@ -107,6 +145,25 @@ test('scores and persists the exact randomized question selection for attempt fe
   assert.equal(result.feedback[3].correctAnswer, selectedQuestions[3].options.find(
     (option) => option.id === selectedQuestions[3].correctOptionId,
   ).text)
+})
+
+test('associates a signed-in general assessment with the authenticated student', async () => {
+  const studentId = '507f1f77bcf86cd799439011'
+  let savedAttempt
+  await submitAssessment({
+    role: 'Data Analyst',
+    answers: createAnswers('Data Analyst'),
+    ownerKeyHash: 'owner-hash',
+    studentId,
+    AttemptModel: {
+      async create(record) {
+        savedAttempt = record
+        return { ...record, _id: { toString: () => 'attempt-student' }, completedAt: new Date() }
+      },
+    },
+  })
+
+  assert.equal(savedAttempt.student, studentId)
 })
 
 test('selects a different unseen question per skill across recent attempts without duplicates', async () => {
@@ -429,12 +486,172 @@ test('retrieves history and counts only records scoped to the supplied owner', a
     completedAt,
   }])
   assert.deepEqual(calls, [
-    ['countDocuments', { ownerKeyHash }],
-    ['find', { ownerKeyHash }],
+    ['countDocuments', {
+      ownerKeyHash,
+      $or: [{ state: 'graded' }, { state: { $exists: false } }],
+    }],
+    ['find', {
+      ownerKeyHash,
+      $or: [{ state: 'graded' }, { state: { $exists: false } }],
+    }],
     ['sort', { completedAt: -1 }],
     ['limit', ASSESSMENT_HISTORY_LIMIT],
-    ['select', 'role correctAnswers totalQuestions percentage completedAt'],
+    ['select', 'role skill passed correctAnswers totalQuestions percentage completedAt'],
   ])
+})
+
+test('filters assessment history to the authenticated student and returns saved skill results', async () => {
+  const ownerKeyHash = 'shared-browser-owner'
+  const studentId = 'student-current'
+  const completedAt = new Date('2026-10-21T12:00:00.000Z')
+  const calls = []
+  const record = {
+    _id: { toString: () => 'attempt-css' },
+    role: 'Frontend Developer',
+    skill: 'CSS',
+    passed: true,
+    correctAnswers: 12,
+    totalQuestions: 15,
+    percentage: 80,
+    completedAt,
+  }
+  const query = {
+    sort() { return this },
+    limit() { return this },
+    select(fields) {
+      calls.push(['select', fields])
+      return this
+    },
+    async lean() { return [record] },
+  }
+  const AttemptModel = {
+    async countDocuments(filter) {
+      calls.push(['count', filter])
+      return 1
+    },
+    find(filter) {
+      calls.push(['find', filter])
+      return query
+    },
+  }
+
+  const result = await listAssessmentHistory(ownerKeyHash, AttemptModel, studentId)
+
+  assert.equal(result.count, 1)
+  assert.deepEqual(result.data, [{
+    id: 'attempt-css',
+    role: 'Frontend Developer',
+    correctAnswers: 12,
+    totalQuestions: 15,
+    percentage: 80,
+    completedAt,
+    skill: 'CSS',
+    passed: true,
+  }])
+  assert.deepEqual(calls, [
+    ['count', {
+      ownerKeyHash,
+      $or: [{ state: 'graded' }, { state: { $exists: false } }],
+      student: studentId,
+    }],
+    ['find', {
+      ownerKeyHash,
+      $or: [{ state: 'graded' }, { state: { $exists: false } }],
+      student: studentId,
+    }],
+    ['select', 'role skill passed correctAnswers totalQuestions percentage completedAt'],
+  ])
+})
+
+test('assessment history API authenticates and restricts saved results to the current student', async (context) => {
+  const ownerHeader = '2f22cda0-894c-46ad-a510-d8f211bc3710'
+  const sessionToken = 'a'.repeat(43)
+  const studentId = '507f1f77bcf86cd799439011'
+  const completedAt = new Date('2026-10-21T12:00:00.000Z')
+  let queriedFilter
+  const profileQuery = {
+    select(fields) {
+      assert.equal(fields, 'name email college degree graduationYear targetRole skills')
+      return Promise.resolve({ _id: studentId })
+    },
+  }
+  const StudentModel = {
+    findOne(filter) {
+      assert.ok(filter.sessionTokenHash)
+      assert.notEqual(filter.sessionTokenHash, sessionToken)
+      return profileQuery
+    },
+  }
+  const query = {
+    sort() { return this },
+    limit() { return this },
+    select() { return this },
+    async lean() {
+      return [{
+        _id: { toString: () => 'attempt-css' },
+        role: 'Frontend Developer',
+        skill: 'CSS',
+        passed: true,
+        correctAnswers: 12,
+        totalQuestions: 15,
+        percentage: 80,
+        completedAt,
+      }]
+    },
+  }
+  const AttemptModel = {
+    async countDocuments(filter) {
+      queriedFilter = filter
+      return 1
+    },
+    find(filter) {
+      assert.deepEqual(filter, queriedFilter)
+      return query
+    },
+  }
+  const app = express()
+  app.use('/api/assessments', assessmentsRouter.createAssessmentsRouter({
+    AttemptModel,
+    StudentModel,
+    databaseConnected: () => true,
+  }))
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((resolve, reject) => {
+    server.once('listening', resolve)
+    server.once('error', reject)
+  })
+  context.after(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve())
+    })
+  })
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/assessments/history`, {
+    headers: {
+      'X-SkillMap-Owner': ownerHeader,
+      Cookie: `skillmap_session=${sessionToken}`,
+    },
+  })
+  const body = await response.json()
+
+  assert.equal(response.status, 200)
+  assert.equal(queriedFilter.ownerKeyHash.length, 64)
+  assert.equal(queriedFilter.student, studentId)
+  assert.deepEqual(body, {
+    status: 'ok',
+    count: 1,
+    data: [{
+      id: 'attempt-css',
+      role: 'Frontend Developer',
+      correctAnswers: 12,
+      totalQuestions: 15,
+      percentage: 80,
+      completedAt: completedAt.toISOString(),
+      skill: 'CSS',
+      passed: true,
+    }],
+  })
 })
 
 test('browser-owner middleware rejects missing keys and hashes valid profile keys', () => {
@@ -486,6 +703,11 @@ test('all assessment API endpoints require a browser-owner key', async (context)
   const requests = [
     fetch(`${baseUrl}/questions?role=Frontend%20Developer`),
     fetch(`${baseUrl}/history`),
+    fetch(`${baseUrl}/attempts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'Frontend Developer', skill: 'HTML', taskId: 'task-1' }),
+    }),
     fetch(baseUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -494,7 +716,37 @@ test('all assessment API endpoints require a browser-owner key', async (context)
   ]
   const responses = await Promise.all(requests)
 
-  assert.deepEqual(responses.map((response) => response.status), [401, 401, 401])
+  assert.deepEqual(responses.map((response) => response.status), [401, 401, 401, 401])
+
+  const issuedAttemptWithoutSession = await fetch(`${baseUrl}/attempts`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-SkillMap-Owner': '2f22cda0-894c-46ad-a510-d8f211bc3710',
+    },
+    body: JSON.stringify({
+      role: 'Frontend Developer',
+      skill: 'HTML',
+      taskId: '507f1f77bcf86cd799439013',
+    }),
+  })
+  assert.equal(issuedAttemptWithoutSession.status, 503)
+  assert.match((await issuedAttemptWithoutSession.json()).message, /database/)
+
+  const unissuedSkillSubmission = await fetch(baseUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-SkillMap-Owner': '2f22cda0-894c-46ad-a510-d8f211bc3710',
+    },
+    body: JSON.stringify({
+      role: 'Frontend Developer',
+      skill: 'HTML',
+      answers: [],
+    }),
+  })
+  assert.equal(unissuedSkillSubmission.status, 400)
+  assert.match((await unissuedSkillSubmission.json()).message, /issued attempt/)
 
   const authenticatedResponse = await fetch(`${baseUrl}/questions?role=Frontend%20Developer`, {
     headers: { 'X-SkillMap-Owner': '2f22cda0-894c-46ad-a510-d8f211bc3710' },
@@ -503,4 +755,23 @@ test('all assessment API endpoints require a browser-owner key', async (context)
   assert.equal(authenticatedResponse.status, 200)
   assert.equal(Object.hasOwn(authenticatedBody.data[0], 'correctOptionId'), false)
   assert.equal(Object.hasOwn(authenticatedBody.data[0], 'explanation'), false)
+
+  const htmlQuestionsResponse = await fetch(
+    `${baseUrl}/questions?role=Frontend%20Developer&skill=HTML`,
+    { headers: { 'X-SkillMap-Owner': '2f22cda0-894c-46ad-a510-d8f211bc3710' } },
+  )
+  const htmlQuestionsBody = await htmlQuestionsResponse.json()
+  assert.equal(htmlQuestionsResponse.status, 200)
+  assert.equal(htmlQuestionsBody.status, 'ok')
+  assert.ok(Array.isArray(htmlQuestionsBody.data))
+  assert.equal(htmlQuestionsBody.data.length, 15)
+  assert.ok(htmlQuestionsBody.data.every((question) => question.skill === 'HTML'))
+  assert.ok(htmlQuestionsBody.data.every((question) => (
+    typeof question.id === 'string' &&
+    typeof question.prompt === 'string' &&
+    Array.isArray(question.options) &&
+    question.options.length === 4 &&
+    !Object.hasOwn(question, 'correctOptionId') &&
+    !Object.hasOwn(question, 'explanation')
+  )))
 })

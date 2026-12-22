@@ -74,3 +74,62 @@ test('rejects snapshots that do not match the submitted question IDs', async () 
     Boolean(error.errors.questionSnapshots)
   ))
 })
+
+test('accepts a private issued attempt with fifteen unanswered snapshots', async () => {
+  const questionSnapshots = Array.from({ length: 15 }, (_, index) => ({
+    questionId: `html-${index}`,
+    skill: 'HTML',
+    difficulty: 'Beginner',
+    prompt: `Question ${index}`,
+    options: [
+      { id: 'a', text: 'A' },
+      { id: 'b', text: 'B' },
+      { id: 'c', text: 'C' },
+      { id: 'd', text: 'D' },
+    ],
+    correctOptionId: 'a',
+    explanation: 'Explanation.',
+  }))
+  const attempt = new AssessmentAttempt({
+    ownerKeyHash: 'hashed-browser-owner-key',
+    role: 'Frontend Developer',
+    skill: 'HTML',
+    student: '507f1f77bcf86cd799439011',
+    roadmap: '507f1f77bcf86cd799439012',
+    roadmapTaskId: '507f1f77bcf86cd799439013',
+    state: 'issued',
+    answers: [],
+    questionSnapshots,
+    totalQuestions: 15,
+    correctAnswers: 0,
+    percentage: 0,
+    completedAt: null,
+  })
+  await attempt.validate()
+  assert.equal(attempt.state, 'issued')
+  assert.equal(attempt.answers.length, 0)
+  assert.equal(attempt.questionSnapshots.length, 15)
+  assert.ok(attempt.questionSnapshots.every((question) => question.correctOptionId === 'a'))
+})
+
+test('rejects issued attempts without fifteen fixed questions or roadmap ownership', async () => {
+  const attempt = new AssessmentAttempt({
+    ownerKeyHash: 'hashed-browser-owner-key',
+    role: 'Frontend Developer',
+    skill: 'HTML',
+    state: 'issued',
+    answers: [],
+    questionSnapshots: [{
+      ...validAttempt.questionSnapshots[0],
+      category: 'semantics',
+    }],
+    totalQuestions: 1,
+    correctAnswers: 0,
+    percentage: 0,
+    completedAt: null,
+  })
+  await assert.rejects(attempt.validate(), (error) => (
+    Boolean(error.errors.state) &&
+    Boolean(error.errors.questionSnapshots)
+  ))
+})

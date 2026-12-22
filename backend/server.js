@@ -12,14 +12,21 @@ const { createVideoProgressRouter } = require('./routes/videoProgress')
 const Student = require('./models/Student')
 const SkillAnalysis = require('./models/SkillAnalysis')
 const LearningRoadmap = require('./models/LearningRoadmap')
+const AssessmentAttempt = require('./models/AssessmentAttempt')
 const Notification = require('./models/Notification')
 const skillRoles = require('./config/skillRoles')
-const { loadOptionalProfileSession } = require('./middleware/profileSession')
+const { loadOptionalProfileSession, requireProfileSession } = require('./middleware/profileSession')
 const notificationsRouter = require('./routes/notifications')
+const { registerCareerChatRoutes } = require('./routes/careerChat')
 const { notifySuccessfulEvent } = require('./services/notifications')
+const { formatMongooseValidationError } = require('./services/validationErrors')
 const { analyzeSkills } = require('./services/skillAnalysis')
 const { listAnalysisHistory, saveAnalysis } = require('./services/analysisHistory')
-const { validateAnalysisInput } = require('./services/skillAnalysisValidation')
+const {
+  AnalysisIdentityError,
+  resolveAnalysisStudentId,
+  validateAnalysisInput,
+} = require('./services/skillAnalysisValidation')
 const {
   RoadmapError,
   assertValidRoadmapId,
@@ -44,12 +51,18 @@ const studentFields = new Set([
 ])
 const studentStringFields = ['name', 'email', 'college', 'degree', 'targetRole']
 
+function requireStudentForRoadmapCompletion(req, res, next) {
+  if (req.body?.status !== 'completed') return next()
+  return requireProfileSession(Student)(req, res, next)
+}
+
 app.use(corsMiddleware)
 app.use(express.json())
 app.use('/api/career-recommendations', careerRecommendationsRouter)
 app.use('/api/assessments', assessmentsRouter)
 app.use('/api', createProfileRouter())
 app.use('/api/notifications', notificationsRouter.createNotificationsRouter())
+registerCareerChatRoutes(app)
 app.use('/api/video-progress', createVideoProgressRouter())
 
 app.get('/api/health', (req, res) => {
@@ -69,57 +82,78 @@ app.get('/api/skill-analysis/roles', (req, res) => {
   })
 })
 
-app.get('/api/skill-analysis/history', requireBrowserOwner, async (req, res) => {
-  if (!isDatabaseConnected()) {
-    return res.status(503).json({
-      status: 'unavailable',
-      message: 'The database is not connected yet.',
+app.get(
+  '/api/skill-analysis/history',
+  requireBrowserOwner,
+  loadOptionalProfileSession(Student, isDatabaseConnected),
+  async (req, res) => {
+    if (!isDatabaseConnected()) {
+      return res.status(503).json({
+        status: 'unavailable',
+        message: 'The database is not connected yet.',
+      })
+    }
+
+    const history = await listAnalysisHistory(
+      SkillAnalysis,
+      Number(req.query.limit),
+      req.roadmapOwnerHash,
+      req.profileUser?._id,
+    )
+    res.json({ status: 'ok', count: history.length, data: history })
+  },
+)
+
+app.get(
+  '/api/roadmaps/analyses',
+  requireBrowserOwner,
+  loadOptionalProfileSession(Student, isDatabaseConnected),
+  async (req, res) => {
+    if (!isDatabaseConnected()) {
+      return res.status(503).json({
+        status: 'unavailable',
+        message: 'The database is not connected yet.',
+      })
+    }
+
+    const analyses = await listOwnedAnalyses(
+      req.roadmapOwnerHash,
+      SkillAnalysis,
+      req.profileUser?._id,
+    )
+    res.json({ status: 'ok', count: analyses.length, data: analyses })
+  },
+)
+
+app.get(
+  '/api/roadmaps',
+  requireBrowserOwner,
+  loadOptionalProfileSession(Student, isDatabaseConnected),
+  async (req, res) => {
+    if (!isDatabaseConnected()) {
+      return res.status(503).json({
+        status: 'unavailable',
+        message: 'The database is not connected yet.',
+      })
+    }
+
+    const { analysisId } = req.query
+    try {
+      assertValidRoadmapId(analysisId, 'analysisId')
+    } catch (error) {
+      return res.status(error.statusCode).json({ status: 'error', message: error.message })
+    }
+
+    const roadmap = await getRoadmapForAnalysis({
+      analysisId,
+      ownerKeyHash: req.roadmapOwnerHash,
+      studentId: req.profileUser?._id,
+      AnalysisModel: SkillAnalysis,
+      RoadmapModel: LearningRoadmap,
     })
-  }
-
-  const history = await listAnalysisHistory(
-    SkillAnalysis,
-    Number(req.query.limit),
-    req.roadmapOwnerHash,
-  )
-  res.json({ status: 'ok', count: history.length, data: history })
-})
-
-app.get('/api/roadmaps/analyses', requireBrowserOwner, async (req, res) => {
-  if (!isDatabaseConnected()) {
-    return res.status(503).json({
-      status: 'unavailable',
-      message: 'The database is not connected yet.',
-    })
-  }
-
-  const analyses = await listOwnedAnalyses(req.roadmapOwnerHash, SkillAnalysis)
-  res.json({ status: 'ok', count: analyses.length, data: analyses })
-})
-
-app.get('/api/roadmaps', requireBrowserOwner, async (req, res) => {
-  if (!isDatabaseConnected()) {
-    return res.status(503).json({
-      status: 'unavailable',
-      message: 'The database is not connected yet.',
-    })
-  }
-
-  const { analysisId } = req.query
-  try {
-    assertValidRoadmapId(analysisId, 'analysisId')
-  } catch (error) {
-    return res.status(error.statusCode).json({ status: 'error', message: error.message })
-  }
-
-  const roadmap = await getRoadmapForAnalysis({
-    analysisId,
-    ownerKeyHash: req.roadmapOwnerHash,
-    AnalysisModel: SkillAnalysis,
-    RoadmapModel: LearningRoadmap,
-  })
-  res.json({ status: 'ok', data: roadmapWithProgress(roadmap) })
-})
+    res.json({ status: 'ok', data: roadmapWithProgress(roadmap) })
+  },
+)
 
 app.post('/api/roadmaps', requireBrowserOwner, loadOptionalProfileSession(Student, isDatabaseConnected), async (req, res) => {
   if (!isDatabaseConnected()) {
@@ -154,7 +188,9 @@ app.post('/api/roadmaps', requireBrowserOwner, loadOptionalProfileSession(Studen
   const result = await createRoadmap({
     analysis,
     ownerKeyHash: req.roadmapOwnerHash,
+    studentId: req.profileUser?._id,
     RoadmapModel: LearningRoadmap,
+    AttemptModel: AssessmentAttempt,
   })
   if (result.created) {
     await notifySuccessfulEvent(req.profileUser, {
@@ -171,7 +207,7 @@ app.post('/api/roadmaps', requireBrowserOwner, loadOptionalProfileSession(Studen
   })
 })
 
-app.patch('/api/roadmaps/tasks/:taskId', requireBrowserOwner, async (req, res) => {
+app.patch('/api/roadmaps/tasks/:taskId', requireBrowserOwner, requireStudentForRoadmapCompletion, async (req, res) => {
   if (!isDatabaseConnected()) {
     return res.status(503).json({
       status: 'unavailable',
@@ -187,22 +223,33 @@ app.patch('/api/roadmaps/tasks/:taskId', requireBrowserOwner, async (req, res) =
     !req.body ||
     typeof req.body !== 'object' ||
     Array.isArray(req.body) ||
-    Object.keys(req.body).length !== 1 ||
-    typeof req.body.status !== 'string'
+    Object.keys(req.body).some((field) => !['status', 'assessmentAttemptId'].includes(field)) ||
+    typeof req.body.status !== 'string' ||
+    (req.body.assessmentAttemptId !== undefined && typeof req.body.assessmentAttemptId !== 'string')
   ) {
     return res.status(400).json({
       status: 'error',
-      message: 'Request body must contain only a valid task status.',
+      message: 'Request body must contain a valid task status and optional assessment evidence.',
     })
   }
 
-  const roadmap = await updateRoadmapTask({
-    taskId: req.params.taskId,
-    status: req.body.status,
-    ownerKeyHash: req.roadmapOwnerHash,
-    RoadmapModel: LearningRoadmap,
-  })
-  res.json({ status: 'ok', data: roadmapWithProgress(roadmap) })
+  try {
+    const roadmap = await updateRoadmapTask({
+      taskId: req.params.taskId,
+      status: req.body.status,
+      assessmentAttemptId: req.body.assessmentAttemptId,
+      ownerKeyHash: req.roadmapOwnerHash,
+      studentId: req.profileUser?._id,
+      RoadmapModel: LearningRoadmap,
+      AttemptModel: AssessmentAttempt,
+    })
+    res.json({ status: 'ok', data: roadmapWithProgress(roadmap) })
+  } catch (error) {
+    if (error instanceof RoadmapError) {
+      return res.status(error.statusCode).json({ status: 'error', message: error.message })
+    }
+    throw error
+  }
 })
 
 app.post('/api/skill-analysis', loadOptionalProfileSession(Student, isDatabaseConnected), async (req, res) => {
@@ -226,16 +273,29 @@ app.post('/api/skill-analysis', loadOptionalProfileSession(Student, isDatabaseCo
     })
   }
 
-  let studentId = null
-  if (req.body.studentId !== undefined && req.body.studentId !== null && req.body.studentId !== '') {
-    if (!mongoose.Types.ObjectId.isValid(req.body.studentId)) {
-      return res.status(400).json({
-        status: 'error',
-        message: 'studentId must be a valid student ID.',
-      })
-    }
+  if (
+    req.body.studentId !== undefined &&
+    req.body.studentId !== null &&
+    req.body.studentId !== '' &&
+    !mongoose.Types.ObjectId.isValid(req.body.studentId)
+  ) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'studentId must be a valid student ID.',
+    })
+  }
 
-    const student = await Student.findById(req.body.studentId).select('_id')
+  let studentId
+  try {
+    studentId = resolveAnalysisStudentId(req.body.studentId, req.profileUser?._id)
+  } catch (error) {
+    if (error instanceof AnalysisIdentityError) {
+      return res.status(error.statusCode).json({ status: 'error', message: error.message })
+    }
+    throw error
+  }
+  if (!req.profileUser && studentId) {
+    const student = await Student.findById(studentId).select('_id')
     if (!student) {
       return res.status(404).json({
         status: 'error',
@@ -358,11 +418,12 @@ app.use((error, req, res, next) => {
   }
 
   if (error.name === 'ValidationError' || error.name === 'CastError') {
-    return res.status(400).json({
-      status: 'error',
-      message: 'Student data failed validation.',
-      fields: error.name === 'ValidationError' ? Object.keys(error.errors) : [error.path],
+    const resource = req.path.startsWith('/api/roadmaps') ? 'Roadmap data' : 'Request data'
+    const response = formatMongooseValidationError(error, {
+      includeDetails: process.env.NODE_ENV !== 'production',
+      resource,
     })
+    return res.status(response.status).json(response.body)
   }
 
   if (error.type === 'entity.parse.failed') {

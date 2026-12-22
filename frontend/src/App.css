@@ -864,6 +864,102 @@
   gap: 17px;
 }
 
+.dashboard-assessments {
+  margin-top: 17px;
+}
+
+.dashboard-assistant-card {
+  margin-top: 17px;
+  padding: 19px 22px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: linear-gradient(110deg, #fff 0%, #f7f5ff 62%, #f2f6ff 100%);
+  border: 1px solid #e8e3fb;
+  border-radius: 13px;
+  box-shadow: 0 5px 18px #48558a08;
+}
+
+.dashboard-assistant-icon {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: #6c58d1;
+  background: #ece8ff;
+  border-radius: 14px;
+}
+
+.dashboard-assistant-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.dashboard-assistant-copy h2 {
+  margin: 4px 0;
+  color: #363a53;
+  font-size: 15px;
+  font-weight: 720;
+}
+
+.dashboard-assistant-copy p {
+  max-width: 620px;
+  margin: 0;
+  color: #85899a;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.dashboard-assistant-card > .primary-button {
+  flex: 0 0 auto;
+}
+
+.dashboard-assessment-list {
+  margin-top: 12px;
+}
+
+.dashboard-assessment-result {
+  padding: 11px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-top: 1px solid #f0f1f5;
+}
+
+.dashboard-assessment-result > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.dashboard-assessment-result strong {
+  overflow: hidden;
+  color: #555a6e;
+  font-size: 10px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+.dashboard-assessment-result span {
+  color: #9296a7;
+  font-size: 9px;
+}
+
+.dashboard-assessment-score {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
+.dashboard-assessment-score .assessment-passed {
+  color: #278263;
+}
+
+.dashboard-assessment-score .assessment-not-passed {
+  color: #a14452;
+}
+
 .panel {
   min-width: 0;
   padding: 19px 20px 16px;
@@ -1738,6 +1834,19 @@
   .career-banner {
     min-height: 188px;
   }
+
+  .dashboard-assistant-card {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .dashboard-assistant-copy {
+    flex-basis: calc(100% - 66px);
+  }
+
+  .dashboard-assistant-card > .primary-button {
+    margin-left: 64px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -1890,6 +1999,15 @@
   .dashboard-grid {
     margin-top: 13px;
     gap: 13px;
+  }
+
+  .dashboard-assistant-card {
+    padding: 15px;
+    gap: 11px;
+  }
+
+  .dashboard-assistant-card > .primary-button {
+    margin-left: 0;
   }
 
   .panel {
@@ -3132,26 +3250,6 @@
   line-height: 1.4;
 }
 
-.roadmap-video-details .roadmap-video-saved-position {
-  color: #287657;
-  font-weight: 650;
-}
-
-.roadmap-video-progress-track {
-  width: 100%;
-  height: 4px;
-  overflow: hidden;
-  background: #efedf8;
-  border-radius: 99px;
-}
-
-.roadmap-video-progress-track span {
-  height: 100%;
-  display: block;
-  background: linear-gradient(90deg, #6578ec, #8a65dc);
-  border-radius: inherit;
-}
-
 .roadmap-video-watch {
   margin-top: 2px;
   padding: 4px 7px;
@@ -3210,17 +3308,140 @@
 }
 
 .roadmap-video-empty a {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
   margin-top: 7px;
-  color: #6b5ac6;
+  color: #e62117;
   font-size: 9px;
   font-weight: 650;
   text-decoration: none;
+  cursor: pointer;
 }
 
-.roadmap-video-empty a:hover {
-  color: #5e4fc0;
+.roadmap-video-search-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.roadmap-video-empty a span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.roadmap-video-empty a:hover,
+.roadmap-video-empty a:focus-visible {
+  color: #b91c13;
   text-decoration: underline;
+}
+
+.skill-assessment-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  padding: 20px;
+  display: grid;
+  place-items: center;
+  background: rgb(31 27 48 / 58%);
+}
+
+.skill-assessment-dialog {
+  width: min(100%, 680px);
+  max-height: min(90vh, 820px);
+  overflow-y: auto;
+  padding: 22px;
+  box-shadow: 0 24px 80px rgb(24 20 45 / 28%);
+}
+
+.skill-assessment-heading {
+  margin-bottom: 15px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.skill-assessment-heading h2 {
+  margin: 4px 0;
+  color: #2b2f47;
+  font-size: 20px;
+}
+
+.skill-assessment-heading p {
+  margin: 0;
+  color: #777c90;
+  font-size: 11px;
+}
+
+.assessment-unanswered {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  color: #5e4fc0;
+  background: #f5f2ff;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.skill-assessment-dialog .assessment-question + .assessment-question {
+  margin-top: 10px;
+}
+
+.assessment-answer-feedback {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  display: grid;
+  gap: 5px;
+  color: #54506d;
+  background: #f5f2ff;
+  border-left: 3px solid #8a74df;
+  border-radius: 5px;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.assessment-recommendations {
+  margin-top: 12px;
+  padding: 13px;
+  display: grid;
+  gap: 8px;
+  background: #faf9ff;
+  border: 1px solid #eeeafd;
+  border-radius: 9px;
+  color: #4f4b66;
+  font-size: 11px;
+}
+
+.assessment-recommendations a {
+  color: #6653c3;
+  font-weight: 650;
+}
+
+.skill-assessment-actions {
+  margin-top: 15px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.skill-assessment-actions .primary-button,
+.skill-assessment-heading .secondary-button {
+  min-height: 36px;
+}
+
+.skill-assessment-saving {
+  align-self: center;
+  color: #5e4fc0;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.assessment-result-failed {
+  color: #875f1d;
+  background: #fff8e9;
+  border-color: #f3e3bd;
 }
 
 .roadmap-status-control select {

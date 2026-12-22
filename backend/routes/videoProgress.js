@@ -9,6 +9,7 @@ const {
   listVideoProgress,
   parseVideoIds,
   saveVideoProgress,
+  startVideoProgressSession,
 } = require('../services/videoProgress')
 
 function createVideoProgressRouter({
@@ -35,6 +36,15 @@ function createVideoProgressRouter({
     }
   })
 
+  router.post('/session', requireDatabase, requireSession, async (req, res, next) => {
+    try {
+      const data = await startVideoProgressSession(req.profileUser._id, req.body, ProgressModel)
+      return res.json({ status: 'ok', data })
+    } catch (error) {
+      return next(error)
+    }
+  })
+
   router.post('/', requireDatabase, requireSession, async (req, res, next) => {
     try {
       const data = await saveVideoProgress(req.profileUser._id, req.body, ProgressModel)
@@ -51,7 +61,7 @@ function createVideoProgressRouter({
       error.name === 'CastError' ||
       error instanceof mongoose.Error.ValidationError
     ) {
-      return res.status(400).json({ status: 'error', message: error.message })
+      return res.status(error.statusCode || 400).json({ status: 'error', message: error.message })
     }
     if (error.name?.startsWith('Mongo') || error.name?.startsWith('Mongoose')) {
       console.error(`Video progress database request failed: ${error.message}`)

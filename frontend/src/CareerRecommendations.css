@@ -36,11 +36,224 @@
   color: #a14452;
 }
 
+.career-ai-advice {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+}
+
+.career-ai-advice h3 {
+  margin: 0;
+  color: #45495d;
+  font-size: 16px;
+  font-weight: 720;
+}
+
+.career-ai-advice > p {
+  margin: 0;
+  color: #45495d;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.career-ai-advice > span {
+  color: #9296a7;
+  font-size: 9px;
+}
+
+.career-ai-advice-action {
+  display: grid;
+  gap: 7px;
+  padding: 13px 15px;
+  background: #f7f6ff;
+  border-left: 3px solid #7668cf;
+  border-radius: 8px;
+}
+
+.career-ai-advice-action .section-overline {
+  color: #6657ba;
+  font-size: 9px;
+}
+
+.career-ai-advice-action > p {
+  margin: 0;
+  color: #45495d;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.career-ai-advice-resources {
+  color: #777d91;
+  font-size: 10px;
+}
+
+.career-ai-advice-resources ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 5px 0 0;
+  padding-left: 16px;
+}
+
+.career-ai-advice-resources a {
+  color: #5e4fc0;
+  text-underline-offset: 2px;
+}
+
+.career-ai-advice-evidence,
+.career-ai-advice-error {
+  color: #777d91;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.career-ai-advice-evidence {
+  display: grid;
+  gap: 5px;
+  padding-top: 10px;
+  border-top: 1px solid #ecebf2;
+}
+
+.career-ai-advice-evidence p {
+  margin: 0;
+}
+
+.career-ai-advice-evidence strong {
+  color: #5e4fc0;
+}
+
+.career-ai-advice-error {
+  color: #a14452;
+}
+
+.career-ai-advice-error .secondary-button {
+  margin-top: 8px;
+}
+
 .career-recommendations-source,
 .career-recommendations-disclaimer {
   color: #9296a7;
   font-size: 9px;
   line-height: 1.6;
+}
+
+.career-readiness {
+  padding: 16px;
+}
+
+.career-readiness-heading,
+.career-learning-plan-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.career-readiness-heading h3,
+.career-learning-plan-heading h3 {
+  margin: 4px 0 0;
+  color: #45495d;
+  font-size: 14px;
+}
+
+.career-readiness-heading > strong {
+  color: #5e4fc0;
+  font-size: 21px;
+}
+
+.career-readiness > p {
+  margin-top: 10px;
+  color: #777d91;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.career-readiness-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+
+.career-readiness-stats span {
+  color: #777d91;
+  font-size: 9px;
+}
+
+.career-readiness-stats strong {
+  color: #5e4fc0;
+}
+
+.career-readiness .career-recommendations-source,
+.career-readiness .career-readiness-basis {
+  margin-top: 10px;
+  color: #9296a7;
+  font-size: 9px;
+}
+
+.career-learning-plan {
+  display: grid;
+  gap: 10px;
+}
+
+.career-learning-task-list {
+  display: grid;
+  gap: 8px;
+}
+
+.career-learning-task {
+  padding: 13px 15px;
+}
+
+.career-learning-task-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.career-learning-priority {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  color: #6657ba;
+  background: #f0edff;
+  border-radius: 99px;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.career-learning-priority.high {
+  color: #9c4e42;
+  background: #fff0ec;
+}
+
+.career-learning-task h4 {
+  margin: 0;
+  color: #45495d;
+  font-size: 11px;
+}
+
+.career-learning-task-title p,
+.career-learning-task-instruction {
+  margin-top: 5px;
+  color: #777d91;
+  font-size: 9px;
+  line-height: 1.55;
+}
+
+.career-learning-resources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 15px;
+  margin-top: 9px;
+  padding: 0;
+  list-style: none;
+}
+
+.career-learning-resources a {
+  color: #5e4fc0;
+  font-size: 9px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .career-recommendation-list {
@@ -103,6 +316,14 @@
   margin-top: 7px;
   color: #9296a7;
   font-size: 9px;
+}
+
+.career-recommendation-reason,
+.career-recommendation-evidence {
+  margin-top: 8px;
+  color: #777d91;
+  font-size: 9px;
+  line-height: 1.55;
 }
 
 .career-recommendation-skills {

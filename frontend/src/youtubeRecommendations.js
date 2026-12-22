@@ -107,7 +107,9 @@ export function getYoutubeRecommendations(skillName) {
     .slice(0, 3)
 }
 
-export function getYoutubeSearchUrl(skillName) {
-  const query = `${typeof skillName === 'string' ? skillName.trim() : ''} beginner tutorial`.trim()
+export function getYoutubeSearchUrl(skillName, topic = '') {
+  const skill = typeof skillName === 'string' ? skillName.trim() : ''
+  const lesson = typeof topic === 'string' ? topic.trim() : ''
+  const query = `${skill} ${lesson || 'beginner tutorial'}`.trim()
   return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`
 }

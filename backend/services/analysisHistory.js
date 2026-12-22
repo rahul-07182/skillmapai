@@ -9,12 +9,20 @@ async function saveAnalysis(record, AnalysisModel) {
   }
 }
 
-async function listAnalysisHistory(AnalysisModel, limit = DEFAULT_HISTORY_LIMIT, ownerKeyHash) {
+async function listAnalysisHistory(
+  AnalysisModel,
+  limit = DEFAULT_HISTORY_LIMIT,
+  ownerKeyHash,
+  studentId,
+) {
   const safeLimit = Number.isInteger(limit) && limit > 0
     ? Math.min(limit, MAX_HISTORY_LIMIT)
     : DEFAULT_HISTORY_LIMIT
 
-  return AnalysisModel.find({ ownerKeyHash })
+  const filter = { ownerKeyHash }
+  if (studentId) filter.student = studentId
+
+  return AnalysisModel.find(filter)
     .sort({ createdAt: -1 })
     .limit(safeLimit)
     .populate('student', 'name email')

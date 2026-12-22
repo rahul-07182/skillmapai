@@ -4,7 +4,10 @@ import { calculateRoadmapProgress } from '../src/roadmapProgress.js'
 
 test('calculates progress from completed tasks in a saved roadmap', () => {
   assert.deepEqual(calculateRoadmapProgress([
-    { status: 'completed' },
+    {
+      status: 'completed',
+      completionEvidence: { type: 'assessment', referenceId: 'attempt-1' },
+    },
     { status: 'in_progress' },
     { status: 'not_started' },
   ]), {
@@ -26,11 +29,28 @@ test('returns zero progress safely for an empty or missing task list', () => {
 
 test('reports full completion when every roadmap task is completed', () => {
   assert.deepEqual(calculateRoadmapProgress([
-    { status: 'completed' },
-    { status: 'completed' },
+    {
+      status: 'completed',
+      completionEvidence: { type: 'practical', referenceId: 'work-1' },
+    },
+    {
+      status: 'completed',
+      completionEvidence: { type: 'assessment', referenceId: 'attempt-2' },
+    },
   ]), {
     completedTasks: 2,
     totalTasks: 2,
     completionPercentage: 100,
+  })
+})
+
+test('does not count legacy completion status without evidence', () => {
+  assert.deepEqual(calculateRoadmapProgress([
+    { status: 'completed' },
+    { status: 'in_progress' },
+  ]), {
+    completedTasks: 0,
+    totalTasks: 2,
+    completionPercentage: 0,
   })
 })

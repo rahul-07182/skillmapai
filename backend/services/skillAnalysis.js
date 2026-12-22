@@ -1,4 +1,5 @@
 const skillRoles = require('../config/skillRoles')
+const { getSkillLearningPath } = require('../config/skillLearningPaths')
 
 function normalizeSkillName(value) {
   return value.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -23,15 +24,30 @@ function analyzeSkills(role, declaredSkills) {
     }
   }
 
-  const requiredNames = new Set(requirements.map((skill) => normalizeSkillName(skill.name)))
+  const normalizedRequirementNames = new Set()
+  for (const skill of requirements) {
+    normalizedRequirementNames.add(normalizeSkillName(skill.name))
+    for (const alias of getSkillLearningPath(roleName, skill.name).aliases || []) {
+      normalizedRequirementNames.add(normalizeSkillName(alias))
+    }
+  }
   const matchedSkills = requirements
-    .filter((skill) => declaredByNormalizedName.has(normalizeSkillName(skill.name)))
+    .filter((skill) => [
+      normalizeSkillName(skill.name),
+      ...(getSkillLearningPath(roleName, skill.name).aliases || []).map(normalizeSkillName),
+    ].some((name) => declaredByNormalizedName.has(name)))
     .map((skill) => skill.name)
   const missingSkills = requirements.filter(
-    (skill) => !declaredByNormalizedName.has(normalizeSkillName(skill.name)),
-  )
+    (skill) => ![
+      normalizeSkillName(skill.name),
+      ...(getSkillLearningPath(roleName, skill.name).aliases || []).map(normalizeSkillName),
+    ].some((name) => declaredByNormalizedName.has(name)),
+  ).map((skill) => ({
+    ...skill,
+    ...getSkillLearningPath(roleName, skill.name),
+  }))
   const unrecognizedSkills = [...declaredByNormalizedName.entries()]
-    .filter(([normalizedName]) => !requiredNames.has(normalizedName))
+    .filter(([normalizedName]) => !normalizedRequirementNames.has(normalizedName))
     .map(([, displayName]) => displayName)
 
   return {

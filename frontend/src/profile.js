@@ -42,6 +42,18 @@ export function getProfilePayload(draft) {
   }
 }
 
+export function getTargetRoleProfilePayload(profile, targetRole) {
+  return {
+    name: profile.name,
+    email: profile.email,
+    college: profile.college,
+    degree: profile.degree,
+    graduationYear: profile.graduationYear,
+    targetRole,
+    skills: profile.skills || [],
+  }
+}
+
 export function getProfileDraft(profile) {
   return {
     name: profile.name,

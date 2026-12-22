@@ -23,6 +23,7 @@ const assessmentQuestionSnapshotSchema = new mongoose.Schema(
     questionId: { type: String, required: true, trim: true },
     skill: { type: String, required: true, trim: true },
     difficulty: { type: String, required: true, trim: true },
+    category: { type: String, required: true, trim: true, default: 'fundamentals' },
     prompt: { type: String, required: true, trim: true },
     options: {
       type: [assessmentOptionSchema],
@@ -51,26 +52,54 @@ const assessmentAttemptSchema = new mongoose.Schema(
       trim: true,
       maxlength: 100,
     },
+    skill: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+    },
+    student: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Student',
+      default: null,
+      index: true,
+    },
+    roadmap: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'LearningRoadmap',
+      default: null,
+      index: true,
+    },
+    roadmapTaskId: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+    },
+    state: {
+      type: String,
+      enum: ['issued', 'graded'],
+      default: 'graded',
+      required: true,
+      index: true,
+    },
+    passed: {
+      type: Boolean,
+    },
     answers: {
       type: [assessmentAnswerSchema],
-      required: true,
-      validate: {
-        validator: (answers) => answers.length > 0,
-        message: 'A completed assessment must include answers.',
-      },
+      default: [],
     },
     questionSnapshots: {
       type: [assessmentQuestionSnapshotSchema],
-      required: true,
+      default: [],
       select: false,
       validate: {
         validator: (questions) => questions.length > 0,
-        message: 'A completed attempt must include its selected questions.',
+        message: 'An assessment attempt must include its selected questions.',
       },
     },
     correctAnswers: {
       type: Number,
-      required: true,
+      default: 0,
       min: 0,
       validate: {
         validator: Number.isInteger,
@@ -79,8 +108,8 @@ const assessmentAttemptSchema = new mongoose.Schema(
     },
     totalQuestions: {
       type: Number,
-      required: true,
-      min: 1,
+      default: 0,
+      min: 0,
       validate: {
         validator: Number.isInteger,
         message: 'Question count must be a whole number.',
@@ -88,7 +117,7 @@ const assessmentAttemptSchema = new mongoose.Schema(
     },
     percentage: {
       type: Number,
-      required: true,
+      default: 0,
       min: 0,
       max: 100,
       validate: {
@@ -98,7 +127,6 @@ const assessmentAttemptSchema = new mongoose.Schema(
     },
     completedAt: {
       type: Date,
-      required: true,
       default: Date.now,
     },
   },
@@ -106,15 +134,26 @@ const assessmentAttemptSchema = new mongoose.Schema(
 )
 
 assessmentAttemptSchema.index({ ownerKeyHash: 1, completedAt: -1 })
+assessmentAttemptSchema.index({ ownerKeyHash: 1, roadmap: 1, roadmapTaskId: 1, state: 1 })
 
-assessmentAttemptSchema.pre('validate', function validateCompletedResult() {
-  const answers = this.answers || []
-  if (answers.length !== this.totalQuestions) {
-    this.invalidate('answers', 'A completed attempt must include one answer for every question.')
+assessmentAttemptSchema.pre('validate', function validateAttempt() {
+  if (this.state === 'issued') {
+    if (!this.skill || !this.student || !this.roadmap || !this.roadmapTaskId) {
+      this.invalidate('state', 'An issued skill attempt must belong to a student and roadmap task.')
+    }
+    if ((this.questionSnapshots || []).length !== 15 || (this.answers || []).length !== 0) {
+      this.invalidate('questionSnapshots', 'An issued skill attempt must contain 15 unanswered questions.')
+    }
+    return
   }
+
+  const answers = this.answers || []
   const snapshots = this.questionSnapshots || []
+  if (answers.length !== this.totalQuestions) {
+    this.invalidate('answers', 'A graded attempt must include one answer for every question.')
+  }
   if (snapshots.length !== this.totalQuestions) {
-    this.invalidate('questionSnapshots', 'A completed attempt must include one snapshot for every question.')
+    this.invalidate('questionSnapshots', 'A graded attempt must include one snapshot for every question.')
   }
   const snapshotIds = new Set(snapshots.map((question) => question.questionId))
   if (
@@ -135,6 +174,15 @@ assessmentAttemptSchema.pre('validate', function validateCompletedResult() {
     this.percentage !== Math.round((correctAnswers / this.totalQuestions) * 100)
   ) {
     this.invalidate('percentage', 'Assessment percentage must match the submitted answers.')
+  }
+  if (this.skill && typeof this.passed !== 'boolean') {
+    this.invalidate('passed', 'A skill assessment must include its server-scored pass result.')
+  }
+  if (!this.skill && this.passed !== undefined) {
+    this.invalidate('passed', 'Only a skill assessment can include a pass result.')
+  }
+  if (!this.completedAt) {
+    this.invalidate('completedAt', 'A graded assessment must include its completion time.')
   }
 })
 

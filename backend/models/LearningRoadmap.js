@@ -1,5 +1,24 @@
 const mongoose = require('mongoose')
 
+const completionEvidenceSchema = new mongoose.Schema({
+  type: {
+    type: String,
+    enum: ['assessment', 'practical'],
+    required: true,
+  },
+  referenceId: {
+    type: String,
+    required: true,
+    trim: true,
+    minlength: 1,
+    maxlength: 200,
+  },
+  completedAt: {
+    type: Date,
+    required: true,
+  },
+}, { _id: false })
+
 const roadmapTaskSchema = new mongoose.Schema({
   skillName: {
     type: String,
@@ -34,6 +53,10 @@ const roadmapTaskSchema = new mongoose.Schema({
     enum: ['not_started', 'in_progress', 'completed'],
     default: 'not_started',
     required: true,
+  },
+  completionEvidence: {
+    type: completionEvidenceSchema,
+    default: undefined,
   },
   taskOrder: {
     type: Number,

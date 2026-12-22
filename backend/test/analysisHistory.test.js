@@ -71,6 +71,23 @@ test('uses the default limit for invalid history limits', async () => {
   assert.equal(appliedLimit, DEFAULT_HISTORY_LIMIT)
 })
 
+test('scopes analysis history to the signed-in student when available', async () => {
+  const filter = { ownerKeyHash: 'shared-browser-owner', student: 'signed-in-student' }
+  const query = {
+    sort() { return this },
+    limit() { return this },
+    populate() { return this },
+    async lean() { return [] },
+  }
+
+  await listAnalysisHistory({
+    find(receivedFilter) {
+      assert.deepEqual(receivedFilter, filter)
+      return query
+    },
+  }, undefined, filter.ownerKeyHash, filter.student)
+})
+
 test('propagates database errors from saving and history queries', async () => {
   const databaseError = new Error('database unavailable')
   await assert.rejects(saveAnalysis({}, {

@@ -670,9 +670,35 @@ const assessmentQuestions = {
   ],
 }
 
+const skillRoles = require('./skillRoles')
+const assessmentQuestionAdditions = require('./assessmentQuestionAdditions')
+
+for (const [role, requiredSkills] of Object.entries(skillRoles)) {
+  const roleQuestions = assessmentQuestions[role]
+  for (const { name: skill } of requiredSkills) {
+    const additions = assessmentQuestionAdditions[skill] || []
+    roleQuestions.push(...additions.map((question) => ({ ...question })))
+    const bank = roleQuestions.filter((question) => question.skill === skill)
+    if (bank.length < 15 || new Set(bank.map((question) => question.id)).size !== bank.length) {
+      throw new Error(`Assessment question bank for ${role}/${skill} must contain at least 15 unique questions (found ${bank.length}, unique ${new Set(bank.map((question) => question.id)).size}).`)
+    }
+    for (const question of bank) {
+      if (
+        question.options.length !== 4 ||
+        new Set(question.options.map((option) => option.id)).size !== 4 ||
+        new Set(question.options.map((option) => option.text)).size !== 4 ||
+        !question.options.some((option) => option.id === question.correctOptionId)
+      ) {
+        throw new Error(`Assessment question ${question.id} has an invalid answer configuration.`)
+      }
+    }
+  }
+}
+
 for (const questions of Object.values(assessmentQuestions)) {
   for (const question of questions) {
     question.difficulty ||= 'Beginner'
+    question.category ||= 'fundamentals'
   }
 }
 

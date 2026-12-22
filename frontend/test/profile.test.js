@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   getProfileDraft,
   getProfilePayload,
+  getTargetRoleProfilePayload,
   MAX_PROFILE_GRADUATION_YEAR,
   validateProfileDraft,
 } from '../src/profile.js'
@@ -37,6 +38,22 @@ test('normalizes profile fields for saving and restores saved values for editing
     graduationYear: 2027,
     targetRole: 'Frontend Developer',
     skills: ['JavaScript', 'React'],
+  })
+
+  test('creates a target-role-only profile update while preserving saved profile fields', () => {
+    const profile = {
+      _id: 'student-1',
+      ...getProfilePayload(validDraft),
+    }
+    assert.deepEqual(getTargetRoleProfilePayload(profile, 'Backend Developer'), {
+      name: 'Riley Chen',
+      email: 'riley@example.com',
+      college: 'North College',
+      degree: 'Computer Science',
+      graduationYear: 2027,
+      targetRole: 'Backend Developer',
+      skills: ['JavaScript', 'React'],
+    })
   })
   assert.deepEqual(getProfileDraft(payload), {
     ...payload,

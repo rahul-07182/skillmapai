@@ -39,4 +39,29 @@ function validateAnalysisInput(body) {
   return null
 }
 
-module.exports = { validateAnalysisInput }
+class AnalysisIdentityError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'AnalysisIdentityError'
+    this.statusCode = 403
+  }
+}
+
+function resolveAnalysisStudentId(requestedStudentId, authenticatedStudentId) {
+  if (authenticatedStudentId) {
+    if (
+      requestedStudentId &&
+      String(requestedStudentId) !== String(authenticatedStudentId)
+    ) {
+      throw new AnalysisIdentityError('A signed-in analysis must belong to the current student.')
+    }
+    return authenticatedStudentId
+  }
+  return requestedStudentId || null
+}
+
+module.exports = {
+  AnalysisIdentityError,
+  resolveAnalysisStudentId,
+  validateAnalysisInput,
+}
